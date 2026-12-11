@@ -18,11 +18,15 @@ EcoTrace automatically selects the Boavizta advanced estimation model when RAPL 
 
 ## Data and Privacy
 
-EcoTrace is local-first. No data leaves the machine unless one of the following optional features is explicitly enabled:
+EcoTrace is local-first: measurements are computed and stored on your machine. These are all the network requests EcoTrace can make:
 
-- **Live Grid API** — requires `grid_api_key` parameter
-- **Gemini AI Insights** — requires `api_key` parameter
-- **Update Check** — enabled by default, can be disabled with `check_updates=False`
+- **Update Check** — on by default: one request to PyPI at startup. It only logs a notice and never prompts or installs anything. Disable with `check_updates=False` or `ECOTRACE_NO_UPDATE_CHECK=1`.
+- **Region Detection** — when no region is given (`region_code="GLOBAL"`), EcoTrace looks up your country from your IP address via ip-api.com. Pass a region code such as `region_code="DE"` to skip it.
+- **Live Grid API** — when `grid_api_key` or the `ECOTRACE_GRID_API_KEY` environment variable is set, requests go to Electricity Maps.
+- **Gemini AI Insights** — when `api_key` or the `GEMINI_API_KEY` environment variable is set, PDF report data is sent to Google Gemini.
+- **EcoTrace Cloud** — when you have run `ecotrace login` or set `ECOTRACE_CLOUD_KEY`, measurements are exported to EcoTrace Cloud.
+
+To guarantee that no request is made, use `EcoTrace(offline=True)` or `OfflineEmissionsTracker`.
 
 ---
 

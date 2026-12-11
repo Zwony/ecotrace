@@ -13,6 +13,8 @@ from .core import EcoTrace
 
 
 class EmissionsTracker:
+    _offline = False
+
     def __init__(
         self,
         project_name: str = "default",
@@ -40,6 +42,7 @@ class EmissionsTracker:
             check_updates=False,
             session_summary=False,
             run_label=self.project_name,
+            offline=self._offline,
         )
 
         self._is_active = False
@@ -132,6 +135,10 @@ class EmissionsTracker:
 
 
 class OfflineEmissionsTracker(EmissionsTracker):
+    """EmissionsTracker that never makes network requests."""
+
+    _offline = True
+
     def __init__(self, country_iso_code: str = "GLOBAL", **kwargs: Any) -> None:
         super().__init__(country_iso_code=country_iso_code, **kwargs)
 

@@ -76,6 +76,9 @@ class EcoTrace:
             startup and logs an upgrade notice. It never prompts or installs
             anything. Set to False, or set ECOTRACE_NO_UPDATE_CHECK=1, to skip
             the network request.
+        offline: If True, EcoTrace makes no network requests at all: no update
+            check, no IP-based region lookup, no live grid data and no cloud
+            export. A region of "GLOBAL" uses the global average intensity.
 
     Raises:
         TypeError: If gpu_index is not an integer or carbon_limit is not numeric.
@@ -94,8 +97,10 @@ class EcoTrace:
 
     def __init__(self, region_code="GLOBAL", carbon_limit=None, gpu_index=0,
                  api_key=None, grid_api_key=None, check_updates=True, quiet=False,
-                 on_budget_exceeded=None, session_summary=True, run_label=None):
-        if check_updates:
+                 on_budget_exceeded=None, session_summary=True, run_label=None,
+                 offline=False):
+        self.offline = bool(offline)
+        if check_updates and not self.offline:
             try:
                 from . import __version__
                 from .updater import check_for_updates
@@ -115,8 +120,12 @@ class EcoTrace:
         self.total_carbon = 0.0
         self.total_energy_kwh = 0.0
         self.gpu_index = gpu_index
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
-        self.grid_api_key = grid_api_key or os.environ.get("ECOTRACE_GRID_API_KEY")
+        if self.offline:
+            self.api_key = None
+            self.grid_api_key = None
+        else:
+            self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
+            self.grid_api_key = grid_api_key or os.environ.get("ECOTRACE_GRID_API_KEY")
         self.quiet = quiet
 
         self._run_id = uuid.uuid4().hex[:12]
@@ -133,7 +142,8 @@ class EcoTrace:
             os.environ.get("ECOTRACE_CLOUD_KEY") or cli_cfg.get("api_key")
         )
         self.cloud_key = cloud_key
-        if self.cloud_key and isinstance(self.cloud_key, str) and self.cloud_key.startswith("eco_usr_"):
+        if (not self.offline and self.cloud_key and isinstance(self.cloud_key, str)
+                and self.cloud_key.startswith("eco_usr_")):
             try:
                 from .exporters.cloud import CloudExporter
                 cloud_exp = CloudExporter(api_key=self.cloud_key, endpoint=cli_cfg.get("endpoint"))
@@ -148,7 +158,7 @@ class EcoTrace:
         self._constants_data = load_constants(self.json_path)
         self.tdp_db = load_tdp_database(self.csv_path)
         final_region = region_code
-        if region_code == "GLOBAL":
+        if region_code == "GLOBAL" and not self.offline:
             detected = identify_user_region()
             if detected:
                 final_region = detected
