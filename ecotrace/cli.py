@@ -22,6 +22,9 @@ import csv
 import json
 import runpy
 import shutil
+import traceback
+
+from ecotrace._logrows import latest_run_id, read_log_rows, run_totals, select_rows
 
 
 def _get_version():
@@ -30,7 +33,7 @@ def _get_version():
         from ecotrace import __version__
         return __version__
     except ImportError:
-        return "1.9.0"
+        return "unknown"
 
 
 BANNER = """
@@ -45,6 +48,14 @@ def _print_banner():
     ver = _get_version()
     print(BANNER.format(ver=ver))
     print()
+
+
+def _scope_label(rows, all_runs):
+    """Describes which runs a report covers, for the report header."""
+    if all_runs:
+        return "all runs"
+    run_id = latest_run_id(rows)
+    return f"latest run ({run_id})" if run_id else "all rows (log has no RunID column)"
 
 
 def _cmd_run(args):
@@ -73,12 +84,19 @@ def _cmd_run(args):
     print(f"[RUN] Region: {args.region}")
     print()
 
-    from ecotrace.core import EcoTrace
+    from ecotrace.core import RUN_ID_ENV, RUN_LABEL_ENV, EcoTrace
     eco = EcoTrace(region_code=args.region, check_updates=False, quiet=False,
                    run_label=getattr(args, 'label', None))
 
     original_argv = sys.argv[:]
+    original_sys_path = sys.path[:]
     sys.argv = [script_path] + args.script_args
+    sys.path.insert(0, os.path.dirname(os.path.abspath(script_path)))
+
+    original_env = {k: os.environ.get(k) for k in (RUN_ID_ENV, RUN_LABEL_ENV)}
+    os.environ[RUN_ID_ENV] = eco._run_id
+    if eco._run_label:
+        os.environ[RUN_LABEL_ENV] = eco._run_label
 
     session_start = time.perf_counter()
     energy_start = eco.hardware.get_cpu_energy_j()
@@ -98,9 +116,16 @@ def _cmd_run(args):
         exit_code = 130
     except Exception as e:
         print(f"\n[ERROR] Script error: {e}")
+        traceback.print_exc()
         exit_code = 1
     finally:
         sys.argv = original_argv
+        sys.path[:] = original_sys_path
+        for key, value in original_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
     session_end = time.perf_counter()
     energy_end = eco.hardware.get_cpu_energy_j()
@@ -204,22 +229,20 @@ def _cmd_analyze(args):
         sys.exit(1)
 
     try:
-        rows = []
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                rows.append(row)
+        all_rows = read_log_rows(csv_path)
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
 
-    if not rows:
+    if not all_rows:
         print("[INFO] Log file is empty — no measurements recorded yet.")
         return
 
+    all_runs = getattr(args, "all", False)
+    rows = select_rows(all_rows, all_runs=all_runs)
+    total_carbon, total_duration, _ = run_totals(rows)
+
     func_stats = {}
-    total_carbon = 0.0
-    total_duration = 0.0
 
     for row in rows:
         func_name = row.get("Function", "unknown")
@@ -228,9 +251,6 @@ def _cmd_analyze(args):
             duration = float(row.get("Duration(s)", 0))
         except (ValueError, TypeError):
             continue
-
-        total_carbon += carbon
-        total_duration += duration
 
         if func_name not in func_stats:
             func_stats[func_name] = {"carbon": 0.0, "duration": 0.0, "calls": 0}
@@ -243,6 +263,7 @@ def _cmd_analyze(args):
     print("  EcoTrace - CSV Analysis Report")
     print("=" * 60)
     print(f"  File           : {csv_path}")
+    print(f"  Scope          : {_scope_label(rows, all_runs)}")
     print(f"  Total Records  : {len(rows)}")
     print(f"  Total Duration : {total_duration:.4f} seconds")
     print(f"  Total Carbon   : {total_carbon:.8f} gCO2")
@@ -344,11 +365,13 @@ def _print_function_table(sorted_funcs, total_carbon, total_duration):
         print(f"  ... and {len(sorted_funcs) - 10} more functions (included in TOTAL)")
 
 
-def _format_masked_key(raw_input: str) -> str:
-    """Returns a sanitized, truncated string representation for terminal status display."""
-    if not raw_input or not isinstance(raw_input, str) or not raw_input.startswith("eco_usr_") or len(raw_input) < 15:
-        return "eco_usr_***"
-    return f"{raw_input[:11]}...{raw_input[-4:]}"
+def _is_secure_endpoint(url):
+    """Returns True for https URLs, or http URLs that point at this machine."""
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return True
+    return parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
 
 
 def _cmd_login(args):
@@ -357,9 +380,13 @@ def _cmd_login(args):
     _print_banner()
     
     user_cred = getattr(args, 'key', None)
-    if not user_cred:
+    if user_cred:
+        print("[WARNING] Keys passed with --key can end up in your shell history. "
+              "Run 'ecotrace login' without --key to enter it at a hidden prompt.")
+    else:
         try:
-            user_cred = input("Enter your EcoTrace Ingestion Key (eco_usr_...): ").strip()
+            import getpass
+            user_cred = getpass.getpass("Enter your EcoTrace Ingestion Key (eco_usr_...): ").strip()
         except (KeyboardInterrupt, EOFError):
             print("\nAborted.")
             sys.exit(1)
@@ -371,6 +398,10 @@ def _cmd_login(args):
         
     default_ep = os.environ.get("ECOTRACE_INGEST_URL", "https://ecotracelibrary.com/api/metrics/ingest")
     endpoint = (getattr(args, 'endpoint', None) or default_ep).strip()
+    if not _is_secure_endpoint(endpoint):
+        print(f"[ERROR] Refusing insecure endpoint: {endpoint}")
+        print("Use an https:// URL (http:// is only allowed for localhost).")
+        sys.exit(1)
     cfg = load_cli_config()
     cfg["api_key"] = user_cred
     cfg["endpoint"] = endpoint
@@ -378,9 +409,8 @@ def _cmd_login(args):
     
     if save_cli_config(cfg):
         path = get_cli_config_path()
-        masked_id = _format_masked_key(user_cred)
         print(f"[SUCCESS] Saved EcoTrace cloud credentials to: {path}")
-        print(f"  Account Profile ID : {masked_id}")
+        print("  Account Profile ID : [HIDDEN]")
         print(f"  Ingest Endpoint    : {endpoint}")
         print("\nAll subsequent 'ecotrace run' calls will automatically stream to your web dashboard!")
     else:
@@ -439,7 +469,8 @@ def _cmd_export(args):
         from ecotrace.core import EcoTrace
         eco = EcoTrace(check_updates=False, quiet=True)
         try:
-            eco.export_json(output_path, csv_path=csv_path)
+            eco.export_json(output_path, csv_path=csv_path,
+                            all_runs=getattr(args, "all", False))
             print(f"[EXPORT] JSON report created successfully: {output_path}")
         except Exception as e:
             print(f"[ERROR] JSON export failed: {e}")
@@ -505,8 +536,8 @@ def _cmd_diff(args):
             reader = csv.DictReader(f)
             for row in reader:
                 try:
-                    carbon = float(row.get("Carbon(gCO2)", 0))
-                    duration = float(row.get("Duration(s)", 0))
+                    float(row.get("Carbon(gCO2)", 0))
+                    float(row.get("Duration(s)", 0))
                 except (ValueError, TypeError):
                     continue
 
@@ -525,13 +556,15 @@ def _cmd_diff(args):
                     }
                 r = run_map[run_id]
                 r["count"] += 1
-                r["duration_s"] += duration
-                r["carbon_gco2"] += carbon
+                r.setdefault("rows", []).append(row)
                 if date > r["date"]:
                     r["date"] = date
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
+
+    for r in run_map.values():
+        r["carbon_gco2"], r["duration_s"], _ = run_totals(r.pop("rows", []))
 
     if not run_map:
         print("[INFO] No runs found in log.")
@@ -780,9 +813,9 @@ def _cmd_benchmark(args):
 def _cmd_gate(args):
     """Enforces a carbon budget against the CSV audit log.
 
-    Reads ``ecotrace_log.csv``, sums total carbon emissions, and compares
-    against the specified budget. Returns exit code 0 if within budget,
-    exit code 1 if exceeded.
+    Reads ``ecotrace_log.csv``, sums the carbon emissions of the latest run
+    (or of every run with ``--all``), and compares against the specified
+    budget. Returns exit code 0 if within budget, exit code 1 if exceeded.
 
     Designed for CI/CD pipeline integration::
 
@@ -801,26 +834,24 @@ def _cmd_gate(args):
     print(f"[GATE] Log file  : {csv_path}")
     print()
 
-    total_carbon = 0.0
-    measurement_count = 0
+    if getattr(args, "region", "GLOBAL") not in (None, "GLOBAL"):
+        print("[GATE] Note: --region is ignored; carbon is computed with the region used at measurement time.")
 
     if not os.path.isfile(csv_path):
         print(f"[GATE] No log file found: {csv_path}")
         print("[GATE] Result: PASS (no emissions recorded)")
         sys.exit(0)
 
+    all_runs = getattr(args, "all", False)
     try:
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                try:
-                    total_carbon += float(row.get("Carbon(gCO2)", 0))
-                    measurement_count += 1
-                except (ValueError, TypeError):
-                    continue
+        rows = select_rows(read_log_rows(csv_path), all_runs=all_runs)
     except Exception as e:
         print(f"[ERROR] CSV read failed: {e}")
         sys.exit(1)
+
+    total_carbon, _, measurement_count = run_totals(rows)
+    print(f"[GATE] Scope     : {_scope_label(rows, all_runs)}")
+    print()
 
     used_pct = (total_carbon / budget) * 100 if budget > 0 else 0
 
@@ -868,8 +899,8 @@ def _cmd_history(args):
             reader = csv.DictReader(f)
             for row in reader:
                 try:
-                    carbon = float(row.get("Carbon(gCO2)", 0))
-                    duration = float(row.get("Duration(s)", 0))
+                    float(row.get("Carbon(gCO2)", 0))
+                    float(row.get("Duration(s)", 0))
                 except (ValueError, TypeError):
                     continue
 
@@ -887,13 +918,15 @@ def _cmd_history(args):
                     }
                 r = run_map[run_id]
                 r["count"] += 1
-                r["duration_s"] += duration
-                r["carbon_gco2"] += carbon
+                r.setdefault("rows", []).append(row)
                 if date > r["date"]:
                     r["date"] = date
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
+
+    for r in run_map.values():
+        r["carbon_gco2"], r["duration_s"], _ = run_totals(r.pop("rows", []))
 
     if not run_map:
         print("[INFO] No measurements found.")
@@ -941,20 +974,23 @@ def _cmd_trends(args):
             reader = csv.DictReader(f)
             for row in reader:
                 try:
-                    carbon = float(row.get("Carbon(gCO2)", 0))
+                    float(row.get("Carbon(gCO2)", 0))
                 except (ValueError, TypeError):
                     continue
                 run_id = row.get("RunID", "").strip() or "legacy"
                 run_label = row.get("RunLabel", "").strip()
                 date = row.get("Date", "")
                 if run_id not in run_map:
-                    run_map[run_id] = {"label": run_label, "date": date, "carbon": 0.0}
-                run_map[run_id]["carbon"] += carbon
+                    run_map[run_id] = {"label": run_label, "date": date, "carbon": 0.0, "rows": []}
+                run_map[run_id]["rows"].append(row)
                 if date > run_map[run_id]["date"]:
                     run_map[run_id]["date"] = date
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
+
+    for r in run_map.values():
+        r["carbon"], _, _ = run_totals(r.pop("rows", []))
 
     runs = sorted(run_map.items(), key=lambda x: x[1]["date"])[-max_runs:]
     if not runs:
@@ -1079,6 +1115,7 @@ def main():
         action="store_true",
         help="Render the per-function breakdown as a bordered ASCII table with totals",
     )
+    analyze_parser.add_argument("--all", action="store_true", help="Include every run in the log file, not only the latest run")
 
     export_parser = subparsers.add_parser(
         "export",
@@ -1091,6 +1128,8 @@ def main():
                                help="Export in CSV format")
     export_parser.add_argument("-f", "--file", default="ecotrace_log.csv", help="Path to source CSV log file")
     export_parser.add_argument("--run", default=None, help="Filter export by Run ID or Run Label")
+    export_parser.add_argument("--all", action="store_true",
+                               help="JSON only: include every run, not only the latest run")
     export_parser.add_argument("--func", default=None, help="Filter export by function name")
     export_parser.add_argument("-o", "--output", default=None, help="Output file path (default: based on format)")
 
@@ -1105,14 +1144,15 @@ def main():
     gate_parser = subparsers.add_parser(
         "gate",
         help="CI/CD carbon budget gate (exit 1 if budget exceeded)",
-        description="Check total emissions against a carbon budget. Returns exit code 1 if exceeded."
+        description="Check the latest run's emissions against a carbon budget. Returns exit code 1 if exceeded."
     )
     gate_parser.add_argument("-b", "--budget", type=float, required=True,
                              help="Carbon budget threshold in gCO2")
     gate_parser.add_argument("-r", "--region", default="GLOBAL",
-                             help="ISO region code for carbon intensity (default: GLOBAL)")
+                             help="Ignored; kept for compatibility. Carbon is computed when measured.")
     gate_parser.add_argument("-f", "--file", default="ecotrace_log.csv",
                              help="Path to CSV log file (default: ecotrace_log.csv)")
+    gate_parser.add_argument("--all", action="store_true", help="Include every run in the log file, not only the latest run")
 
     history_parser = subparsers.add_parser(
         "history",

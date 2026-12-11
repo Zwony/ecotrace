@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -166,3 +167,54 @@ def test_valid_tracker_options_are_not_replaced(make_tracker, caplog):
     assert tracker.carbon_limit == 2.5
     assert tracker.gpu_index == 0
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_save_cli_config_is_private(tmp_path):
+    from ecotrace.config import save_cli_config
+
+    path = tmp_path / "cfg" / "config.json"
+    assert save_cli_config({"api_key": "eco_usr_x"}, config_path=str(path))
+    assert (path.stat().st_mode & 0o777) == 0o600
+
+    path.chmod(0o644)
+    assert save_cli_config({"api_key": "eco_usr_y"}, config_path=str(path))
+    assert (path.stat().st_mode & 0o777) == 0o600
+
+
+def test_login_rejects_plain_http_endpoint(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from ecotrace.cli import _cmd_login, _is_secure_endpoint
+
+    assert _is_secure_endpoint("https://ecotracelibrary.com/api/metrics/ingest")
+    assert _is_secure_endpoint("http://localhost:8000/ingest")
+    assert not _is_secure_endpoint("http://example.com/ingest")
+
+    monkeypatch.setattr("ecotrace.config.get_cli_config_path", lambda: str(tmp_path / "config.json"))
+    with pytest.raises(SystemExit) as exc:
+        _cmd_login(SimpleNamespace(key="eco_usr_abc", endpoint="http://example.com/ingest"))
+    assert exc.value.code == 1
+    assert not (tmp_path / "config.json").exists()
+
+
+def test_login_prompt_hides_key(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ecotrace.cli import _cmd_login
+
+    cfg_path = tmp_path / "config.json"
+    monkeypatch.setattr("ecotrace.config.get_cli_config_path", lambda: str(cfg_path))
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": "eco_usr_hidden")
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("input() must not be used for keys"))
+    _cmd_login(SimpleNamespace(key=None, endpoint="https://ecotracelibrary.com/api/metrics/ingest"))
+    assert "eco_usr_hidden" in cfg_path.read_text()
+
+
+def test_login_output_never_shows_key(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from ecotrace.cli import _cmd_login
+
+    monkeypatch.setattr("ecotrace.config.get_cli_config_path", lambda: str(tmp_path / "config.json"))
+    _cmd_login(SimpleNamespace(key="eco_usr_abcdefghijklmnop", endpoint="https://ecotracelibrary.com/api/metrics/ingest"))
+    out = capsys.readouterr().out
+    assert "abc" not in out
+    assert "mnop" not in out

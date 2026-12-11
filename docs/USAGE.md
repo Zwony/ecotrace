@@ -97,7 +97,7 @@ ecotrace export --csv -o func_report.csv --func "run_model"
 
 ### `@eco.track` — Function-Level Monitoring
 
-The primary instrumentation method. Wraps synchronous functions to measure CPU, RAM, and GPU energy per call.
+The primary instrumentation method. Wraps synchronous functions to measure CPU energy per call. Use `@eco.track_gpu` to measure GPU energy.
 
 ```python
 from ecotrace import EcoTrace

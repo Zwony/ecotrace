@@ -103,28 +103,22 @@ def test_updater_is_newer_version_fallback():
         assert updater._is_newer_version("1.0.0", "1.1.0") is True
 
 
-def test_updater_run_pip_upgrade_success():
-    fake_proc = MagicMock(returncode=0)
-    with patch("subprocess.run", return_value=fake_proc):
-        assert updater._run_pip_upgrade() is True
+def test_updater_check_for_updates_never_prompts_or_installs():
+    """A newer version only produces a log line: no input(), no pip run."""
+    with patch("ecotrace.updater._fetch_latest_version", return_value="2.0.0"), \
+         patch("builtins.input", side_effect=AssertionError("input() called")), \
+         patch("subprocess.run", side_effect=AssertionError("subprocess called")), \
+         patch("ecotrace.logger.logger.info") as mock_info:
+        updater.check_for_updates("1.0.0")
+    assert any("pip install --upgrade ecotrace" in str(c) for c in mock_info.call_args_list)
 
 
-def test_updater_run_pip_upgrade_failure():
-    with patch("subprocess.run", side_effect=Exception("pip error")):
-        assert updater._run_pip_upgrade() is False
-
-
-def test_updater_check_for_updates_flow():
-    with patch("ecotrace.updater._fetch_latest_version", return_value="2.0.0"):
-        with patch("builtins.input", return_value="y"):
-            with patch("ecotrace.updater._run_pip_upgrade", return_value=True):
-                updater.check_for_updates("1.0.0")
-
-        with patch("builtins.input", return_value="n"):
-            updater.check_for_updates("1.0.0")
-
-        with patch("builtins.input", side_effect=EOFError()):
-            updater.check_for_updates("1.0.0")
+def test_updater_check_for_updates_env_opt_out(monkeypatch):
+    """ECOTRACE_NO_UPDATE_CHECK skips the PyPI request entirely."""
+    monkeypatch.setenv("ECOTRACE_NO_UPDATE_CHECK", "1")
+    with patch("ecotrace.updater._fetch_latest_version") as mock_fetch:
+        updater.check_for_updates("1.0.0")
+    mock_fetch.assert_not_called()
 
 
 def test_updater_check_for_updates_noop():
@@ -133,3 +127,20 @@ def test_updater_check_for_updates_noop():
 
     with patch("ecotrace.updater._fetch_latest_version", return_value=None):
         updater.check_for_updates("1.0.0")
+
+
+def test_hardware_flags_unreadable_rapl(tmp_path):
+    with patch("platform.system", return_value="Linux"), \
+         patch("os.path.exists", return_value=True), \
+         patch("builtins.open", side_effect=PermissionError()):
+        hw = HardwareMonitor()
+    assert hw.rapl_available is False
+    assert hw.rapl_permission_denied is True
+
+
+def test_hardware_missing_rapl_is_not_permission_problem():
+    with patch("platform.system", return_value="Linux"), \
+         patch("os.path.exists", return_value=False):
+        hw = HardwareMonitor()
+    assert hw.rapl_available is False
+    assert hw.rapl_permission_denied is False

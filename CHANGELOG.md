@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-11
+
+### Added
+
+- `EcoTrace(offline=True)` turns off every network request, and `ECOTRACE_NO_UPDATE_CHECK=1` skips the update check.
+- `--all` for `ecotrace gate`, `analyze` and `export`, and `all_runs=True` for `generate_pdf_report()` and `export_json()`.
+
+### Changed
+
+- `ecotrace gate`, `ecotrace analyze`, PDF reports and JSON exports use the latest run by default instead of the whole CSV history. Pass `--all` to include every run.
+- The update check logs a message instead of prompting or upgrading the package.
+- `~/.ecotrace/config.json` is written with owner-only permissions. `ecotrace login` reads the key at a hidden prompt, no longer prints part of it, and rejects `http://` endpoints other than localhost.
+- `ecotrace gate --region` is ignored and says so.
+
+### Fixed
+
+- Remove the one-second delay added to every tracked call, request and test, and restore accurate CPU averages.
+- Detect NVIDIA GPUs by importing `pynvml`, the module that `nvidia-ml-py` installs.
+- `OfflineEmissionsTracker` no longer makes network requests.
+- Register the pytest plugin so `pytest --ecotrace` works without `-p`.
+- `ecotrace run` finds modules next to the script, restores `sys.path` and `sys.argv`, prints a traceback on errors and counts the script once in totals.
+- `ecotrace history`, `diff` and `trends` count each run once.
+- Fix charts overlapping text and tables in the PDF report.
+- Ask for `sudo` only when RAPL counters exist but cannot be read.
+- Show only the exceeded message when a budget is exceeded in one step.
+- Correct the README `ecotrace run` example, version references, region coverage, `@eco.track` documentation and supported versions.
+- Tests no longer call external services or write to the real home directory.
+
 ## [1.9.0] - 2026-11-22
 
 ### Added

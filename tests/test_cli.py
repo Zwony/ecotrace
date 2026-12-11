@@ -464,3 +464,125 @@ def test_cli_reset_success(tmp_path, capsys):
     assert not os.path.exists(csv_file)
 
 
+_LOG_HEADER = "Date,Function,Duration(s),Carbon(gCO2),Region,AvgCPU(%),FilePath,Line,RunID,RunLabel\n"
+
+
+def _write_two_run_log(path):
+    path.write_text(
+        _LOG_HEADER
+        + "2026-12-01 10:00:00,old_func,1.0,5.00000000,TR,10.00,a.py,1,run_old,\n"
+        + "2026-12-02 10:00:00,work,1.0,0.40000000,TR,10.00,s.py,3,run_new,\n"
+        + "2026-12-02 10:00:01,cli::s.py,1.5,0.50000000,TR,10.00,N/A,N/A,run_new,\n"
+    )
+
+
+def test_cli_gate_uses_latest_run_and_counts_script_once(tmp_path, capsys):
+    """gate checks the latest run and counts an `ecotrace run` script once."""
+    log = tmp_path / "ecotrace_log.csv"
+    _write_two_run_log(log)
+    with patch.object(sys, "argv", ["ecotrace", "gate", "--budget", "1.0", "-f", str(log)]):
+        with pytest.raises(SystemExit) as exc:
+            main()
+    out = capsys.readouterr().out
+    assert exc.value.code == 0
+    assert "latest run (run_new)" in out
+    assert "0.50000000" in out
+
+    with patch.object(sys, "argv", ["ecotrace", "gate", "--budget", "1.0", "--all", "-f", str(log)]):
+        with pytest.raises(SystemExit) as exc:
+            main()
+    assert exc.value.code == 1
+    assert "5.50000000" in capsys.readouterr().out
+
+
+def test_cli_gate_legacy_log_without_runid_counts_all_rows(tmp_path, capsys):
+    log = tmp_path / "legacy.csv"
+    log.write_text(
+        "Date,Function,Duration(s),Carbon(gCO2),Region\n"
+        "2026-01-01 10:00:00,a,1.0,0.6,TR\n"
+        "2026-01-02 10:00:00,b,1.0,0.6,TR\n"
+    )
+    with patch.object(sys, "argv", ["ecotrace", "gate", "--budget", "1.0", "-f", str(log)]):
+        with pytest.raises(SystemExit) as exc:
+            main()
+    assert exc.value.code == 1
+
+
+def test_cli_analyze_defaults_to_latest_run(tmp_path, capsys):
+    log = tmp_path / "ecotrace_log.csv"
+    _write_two_run_log(log)
+    _cmd_analyze(SimpleNamespace(file=str(log), table=False, all=False))
+    out = capsys.readouterr().out
+    assert "old_func" not in out
+    assert "Total Carbon   : 0.50000000 gCO2" in out
+
+    _cmd_analyze(SimpleNamespace(file=str(log), table=False, all=True))
+    out = capsys.readouterr().out
+    assert "old_func" in out
+    assert "Total Carbon   : 5.50000000 gCO2" in out
+
+
+def test_cli_history_counts_script_once(tmp_path, capsys):
+    log = tmp_path / "ecotrace_log.csv"
+    _write_two_run_log(log)
+    with patch.object(sys, "argv", ["ecotrace", "history", "-f", str(log)]):
+        main()
+    out = capsys.readouterr().out
+    run_new_line = next(line for line in out.splitlines() if "run_new" in line)
+    assert run_new_line.strip().endswith("0.50000000")
+
+
+def test_cli_run_imports_sibling_modules_and_restores_state(tmp_path, export_environment):
+    """`ecotrace run main.py` must find modules next to main.py, like `python main.py`."""
+    (tmp_path / "helper.py").write_text("VALUE = 42\n")
+    script = tmp_path / "main.py"
+    script.write_text(
+        "import os, sys, helper\n"
+        "assert helper.VALUE == 42\n"
+        "assert sys.argv == [sys.argv[0], '--flag']\n"
+        "open('seen_run_id.txt', 'w').write(os.environ['ECOTRACE_RUN_ID'])\n"
+    )
+    other_dir = tmp_path / "elsewhere"
+    other_dir.mkdir()
+    os.chdir(other_dir)
+    path_before = sys.path[:]
+    with patch.object(sys, "argv", ["ecotrace", "run", str(script), "--flag"]):
+        with pytest.raises(SystemExit) as exc:
+            main()
+    assert exc.value.code == 0
+    assert (other_dir / "seen_run_id.txt").read_text()
+    assert sys.path == path_before
+    assert "ECOTRACE_RUN_ID" not in os.environ
+    sys.modules.pop("helper", None)
+
+
+def test_cli_run_nested_tracking_shares_run_id(tmp_path, export_environment):
+    """Functions tracked inside a script run by the CLI join the CLI's run."""
+    script = tmp_path / "s.py"
+    script.write_text(
+        "from ecotrace import EcoTrace\n"
+        "eco = EcoTrace(region_code='TR', check_updates=False, quiet=True, session_summary=False)\n"
+        "@eco.track\n"
+        "def w():\n"
+        "    return sum(range(1000))\n"
+        "w()\n"
+    )
+    with patch.object(sys, "argv", ["ecotrace", "run", str(script), "-r", "TR"]):
+        with pytest.raises(SystemExit):
+            main()
+    import csv as _csv
+    with open(tmp_path / "ecotrace_log.csv", encoding="utf-8") as f:
+        rows = list(_csv.DictReader(f))
+    assert {r["Function"] for r in rows} == {"w", "cli::s.py"}
+    assert len({r["RunID"] for r in rows}) == 1
+
+
+def test_cli_run_script_error_prints_traceback(tmp_path, export_environment, capsys):
+    script = tmp_path / "boom.py"
+    script.write_text("def inner():\n    raise ValueError('boom')\ninner()\n")
+    with patch.object(sys, "argv", ["ecotrace", "run", str(script)]):
+        with pytest.raises(SystemExit) as exc:
+            main()
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "Traceback" in err and "inner" in err

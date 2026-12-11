@@ -4,6 +4,7 @@ import tempfile
 from fpdf.fpdf import FPDF
 import matplotlib.pyplot as plt
 
+from ._logrows import run_totals
 from .logger import logger
 from .exceptions import ReportGenerationError
 
@@ -159,6 +160,36 @@ def get_gemini_insights(api_key, cpu_info, gpu_info, history, region_code):
     except Exception as e:
         return f"Gemini Insights unavailable: {str(e)}"
 
+def _load_history(log_file, run_id=None, all_runs=False):
+    """Reads report rows from the audit log, limited to one run by default.
+
+    Returns:
+        tuple: ``(rows, run_ids)`` where rows are positional CSV rows with at
+        least six columns and run_ids holds each row's RunID ('' if none).
+    """
+    if not os.path.exists(log_file):
+        return [], []
+    with open(log_file, mode='r', encoding='utf-8') as f:
+        reader = csv.reader(f)
+        header = next(reader, [])
+        rows = [row for row in reader if len(row) >= 6]
+
+    if "RunID" not in header:
+        return rows, [""] * len(rows)
+
+    idx = header.index("RunID")
+    run_ids = [row[idx].strip() if idx < len(row) else "" for row in rows]
+    if all_runs:
+        return rows, run_ids
+
+    target = run_id if run_id and run_id in run_ids else next(
+        (rid for rid in reversed(run_ids) if rid), "")
+    if not target:
+        return rows, run_ids
+    selected = [(row, rid) for row, rid in zip(rows, run_ids) if rid == target]
+    return [r for r, _ in selected], [rid for _, rid in selected]
+
+
 def generate_pdf_report(
     filename="ecotrace_full_report.pdf", 
     cpu_info=None, 
@@ -168,20 +199,21 @@ def generate_pdf_report(
     cpu_samples=None,
     gpu_samples=None,
     api_key=None,
-    log_file="ecotrace_log.csv"
+    log_file="ecotrace_log.csv",
+    run_id=None,
+    all_runs=False,
 ):
+    """Builds the PDF audit report.
+
+    By default the function history covers one run only: ``run_id`` if it
+    occurs in the log, otherwise the latest run. Pass ``all_runs=True`` to
+    include every run in ``log_file``.
+    """
     if cpu_info is None:
         cpu_info = {"brand": "Unknown", "cores": 1, "tdp": 65.0}
         
     try:
-        history = []
-        if os.path.exists(log_file):
-            with open(log_file, mode='r', encoding='utf-8') as f:
-                reader = csv.reader(f)
-                next(reader)
-                for row in reader:
-                    if len(row) >= 6:
-                        history.append(row)
+        history, history_run_ids = _load_history(log_file, run_id, all_runs)
 
         pdf = FPDF()
         pdf.add_page()
@@ -219,7 +251,10 @@ def generate_pdf_report(
         pdf.cell(30, 10, "Region", border=1, fill=True, ln=True)
 
         pdf.set_font("helvetica", size=8)
-        total_sum = 0.0
+        total_sum, _, _ = run_totals([
+            {"Function": row[1], "Duration(s)": row[2], "Carbon(gCO2)": row[3], "RunID": rid}
+            for row, rid in zip(history, history_run_ids)
+        ])
         for row in history:
             safe_func_name = sanitize_for_pdf(row[1])
             pdf.cell(40, 8, str(row[0]), border=1)
@@ -227,10 +262,6 @@ def generate_pdf_report(
             pdf.cell(25, 8, str(row[2]), border=1)
             pdf.cell(45, 8, str(row[3]), border=1)
             pdf.cell(30, 8, str(row[4]), border=1, ln=True)
-            try:
-                total_sum += float(row[3])
-            except ValueError:
-                pass
 
         if cpu_samples:
             try:
@@ -246,8 +277,8 @@ def generate_pdf_report(
                 pdf.set_font("helvetica", 'B', 12)
                 pdf.cell(0, 10, " CPU Usage Over Time (Core-Normalized)", ln=True, fill=True)
                 pdf.ln()
-                pdf.image(chart_path, x=10, y=50, w=190)
-                pdf.ln()
+                pdf.image(chart_path, x=10, w=190)
+                pdf.ln(2)
 
                 normalized_values = [item[1] for item in normalized_samples]
                 avg_cpu = sum(normalized_values) / len(normalized_values) if normalized_values else 0.0
@@ -266,8 +297,8 @@ def generate_pdf_report(
                 pdf.set_font("helvetica", 'B', 12)
                 pdf.cell(0, 10, " GPU Utilization Over Time", ln=True, fill=True)
                 pdf.ln()
-                pdf.image(gpu_chart_path, x=10, y=50, w=190)
-                pdf.ln()
+                pdf.image(gpu_chart_path, x=10, w=190)
+                pdf.ln(2)
 
                 gpu_values = [item[1] for item in gpu_samples]
                 avg_gpu = sum(gpu_values) / len(gpu_values) if gpu_values else 0.0
@@ -281,7 +312,8 @@ def generate_pdf_report(
         pdf.set_font("helvetica", 'B', 14)
         pdf.set_fill_color(46, 139, 87)
         pdf.set_text_color(255, 255, 255)
-        pdf.cell(0, 15, f"TOTAL CUMULATIVE EMISSIONS: {total_sum:.8f} gCO2", border=1, fill=True, align='C', ln=True)
+        total_label = "TOTAL CUMULATIVE EMISSIONS" if all_runs else "TOTAL RUN EMISSIONS"
+        pdf.cell(0, 15, f"{total_label}: {total_sum:.8f} gCO2", border=1, fill=True, align='C', ln=True)
 
         if comparison is not None:
             r1 = comparison.get("func1", {})

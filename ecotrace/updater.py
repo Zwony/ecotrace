@@ -1,12 +1,14 @@
-"""EcoTrace Auto-Update Module — PyPI version checker and interactive upgrader.
+"""EcoTrace Update Notice Module — PyPI version checker.
 
 This module provides a non-blocking, fail-safe mechanism to check for newer
-versions of EcoTrace on PyPI and optionally upgrade the package via pip.
+versions of EcoTrace on PyPI and log an upgrade notice. It never prompts and
+never installs anything.
 
 The update check is designed to NEVER interfere with the main application:
     - All network errors are silently caught.
     - Timeouts are capped at 3 seconds.
-    - CI/CD environments can disable the check entirely via ``check_updates=False``.
+    - The check can be disabled via ``check_updates=False`` or by setting the
+      ``ECOTRACE_NO_UPDATE_CHECK=1`` environment variable.
 
 Typical usage::
 
@@ -14,13 +16,13 @@ Typical usage::
     check_for_updates()  # Runs once during EcoTrace.__init__
 """
 
-import subprocess
-import sys
+import os
 
 # --- Constants ---------------------------------------------------------------
 PYPI_PACKAGE_NAME = "ecotrace"
 PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_PACKAGE_NAME}/json"
 PYPI_REQUEST_TIMEOUT_S = 3  # Maximum wait time for PyPI response
+NO_UPDATE_CHECK_ENV = "ECOTRACE_NO_UPDATE_CHECK"
 
 
 def _fetch_latest_version():
@@ -77,53 +79,35 @@ def _is_newer_version(current, latest):
         return _to_tuple(latest) > _to_tuple(current)
 
 
-def _run_pip_upgrade():
-    """Executes ``pip install --upgrade ecotrace`` as a subprocess.
-
-    Uses ``sys.executable`` to ensure the correct Python interpreter is used,
-    which is critical in virtual environments and conda setups.
-
-    Returns:
-        bool: True if the upgrade command completed successfully (exit code 0),
-        False if the command failed or raised an exception.
-    """
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", PYPI_PACKAGE_NAME],
-            capture_output=True,
-            text=True,
-            timeout=120  # 2 minute timeout for slow networks
-        )
-        return result.returncode == 0
-    except Exception as e:
-        from .logger import logger
-        logger.debug(f"Subprocess pip upgrade failed: {e}")
-        return False
+def _update_check_disabled():
+    """Returns True if ECOTRACE_NO_UPDATE_CHECK is set to a truthy value."""
+    value = os.environ.get(NO_UPDATE_CHECK_ENV, "").strip().lower()
+    return value not in ("", "0", "false", "no", "off")
 
 
 def check_for_updates(current_version):
-    """Main entry point: checks PyPI for updates and prompts the user interactively.
+    """Checks PyPI for a newer EcoTrace release and logs a notice if one exists.
 
-    This function is called once during ``EcoTrace.__init__``. It performs
-    the following steps:
+    This function is called once during ``EcoTrace.__init__``. It never asks
+    for input and never installs anything: a library must not block on stdin
+    (CI, cron, services) or change the user's environment on its own.
 
-    1. Queries PyPI for the latest version (with a 3-second timeout).
-    2. Compares version strings using semantic versioning.
-    3. If a newer version exists, displays a friendly prompt in the terminal.
-    4. If the user responds 'y', triggers ``pip install --upgrade ecotrace``.
-    5. If any step fails, execution continues silently.
-
-    The entire function is wrapped in a try/except to guarantee that EcoTrace
-    initialization is NEVER blocked or crashed by the update mechanism.
+    1. Skips the check if ``ECOTRACE_NO_UPDATE_CHECK`` is set.
+    2. Queries PyPI for the latest version (with a 3-second timeout).
+    3. If a newer version exists, logs the ``pip install --upgrade`` command.
+    4. If any step fails, execution continues silently.
 
     Args:
         current_version: The currently installed version string from
             ``ecotrace.__version__`` (e.g. '6.0.0').
 
     Returns:
-        None: This function operates via side effects (terminal I/O).
+        None: This function operates via side effects (logging).
     """
     try:
+        if _update_check_disabled():
+            return
+
         latest_version = _fetch_latest_version()
 
         # If we couldn't reach PyPI or parse the response, skip silently
@@ -135,25 +119,10 @@ def check_for_updates(current_version):
             return
 
         from .logger import logger
-
-        # Display a formal update notification
-        logger.info(f"Update available: v{current_version} -> v{latest_version}")
-        try:
-            answer = input("[PROMPT] Authorize EcoTrace package upgrade? (y/n): ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            # Non-interactive environment: exit gracefully
-            logger.info("Upgrade sequence bypassed (non-interactive session).")
-            return
-
-        if answer == "y":
-            logger.info("[INFO] Initiating automated upgrade sequence...")
-            if _run_pip_upgrade():
-                logger.info(f"[SUCCESS] v{latest_version} installed. Please restart session.")
-            else:
-                logger.warning("[ERROR] Automated upgrade failed. Manual intervention required:")
-                logger.warning(f"  pip install --upgrade {PYPI_PACKAGE_NAME}")
-        else:
-            logger.info("Upgrade bypassed by operator.")
+        logger.info(
+            f"EcoTrace v{latest_version} is available (installed: v{current_version}). "
+            f"Upgrade with: pip install --upgrade {PYPI_PACKAGE_NAME}"
+        )
 
     except Exception as e:
         # Ultimate safety net — update check must NEVER crash the application

@@ -10,7 +10,7 @@ try:
     from ecotrace import __version__ as _pkg_version
     USER_AGENT = f"EcoTrace/{_pkg_version}"
 except ImportError:
-    USER_AGENT = "EcoTrace/1.9.0"
+    USER_AGENT = "EcoTrace/unknown"
 
 def load_constants(json_path):
     """Loads constants from the JSON configuration file.
@@ -202,12 +202,17 @@ def load_cli_config(config_path=None):
     return {}
 
 def save_cli_config(data, config_path=None):
-    """Saves CLI credentials and settings to ~/.ecotrace/config.json."""
+    """Saves CLI credentials and settings to ~/.ecotrace/config.json.
+
+    The file is readable and writable by the current user only (0600).
+    """
     path = config_path or get_cli_config_path()
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
+        os.chmod(path, 0o600)
         return True
     except Exception:
         return False

@@ -35,19 +35,19 @@ cases are worth telling apart:
 - **The path is there but unreadable** (present, wrong permissions). The
   check logs `RAPL found but permission denied.` at `DEBUG`, which you
   won't see at the default `WARNING` level.
-- **Either way, once EcoTrace settles on prediction mode on Linux**, it
-  logs at `INFO` that the energy sensor is
-  `Prediction Mode (Boavizta Advanced Estimation, ~15-20% error margin)`
-  and then raises an actual `WARNING`:
-  `RAPL access denied! Run with 'sudo' for 0% deviation exact CPU profiling.`
-  Both messages come from `EcoTrace.__init__` and are only emitted when
+- **Once EcoTrace settles on prediction mode on Linux**, it logs at
+  `INFO` that the energy sensor is
+  `Prediction Mode (Boavizta Advanced Estimation, ~15-20% error margin)`.
+  If the counters are missing, it adds an `INFO` line saying
+  `RAPL energy counters are not available on this machine; using estimation.`
+  If they exist but can't be read, it raises a `WARNING` instead:
+  `RAPL energy counters exist but are not readable. Run with 'sudo' or grant read access to /sys/class/powercap/intel-rapl to measure CPU energy from hardware counters.`
+  These messages come from `EcoTrace.__init__` and are only emitted when
   the instance is created without `quiet=True`; with `quiet=True` the
   fallback happens silently. They also go through the `ecotrace` logger,
   so if you've raised its level above `WARNING` (see
   [silencing logs](#how-do-i-silence-verbose-logs-in-production)) you
-  won't see the warning either. With the defaults, though, the warning is
-  visible, so a container run does tell you it fell back — just in a
-  message about `sudo` rather than about your container.
+  won't see them.
 
 For the hardware counters to work inside a container, two things have to
 be true:
@@ -194,9 +194,9 @@ export MPLBACKEND=Agg
 
 That's all you need. EcoTrace doesn't detect CI and there's no flag to
 force estimation mode — on a runner without readable counters it falls
-back on its own, logging the `RAPL access denied!` warning described
-above unless the instance was created with `quiet=True` or the
-`ecotrace` logger's level hides it. If you'd like your CI logs
+back on its own, logging the RAPL messages described above unless the
+instance was created with `quiet=True` or the `ecotrace` logger's level
+hides them. If you'd like your CI logs
 to record which mode a run used, print it yourself with the three-way
 check above — on a Linux runner `rapl_available` is the one that
 matters, but the same snippet works everywhere.

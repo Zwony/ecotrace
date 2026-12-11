@@ -96,8 +96,9 @@ process_data()
 Profile any standalone Python script or training run without changing a single line of source code:
 
 ```bash
-# Run script with terminal ASCII breakdown table
-ecotrace run my_script.py --table
+ecotrace run my_script.py
+# Show the per-function breakdown as a terminal table
+ecotrace analyze --table
 ```
 
 ### Option 3: LangChain & AI Agent Callback (LLM Profiling)

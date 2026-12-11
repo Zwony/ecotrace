@@ -95,3 +95,26 @@ def test_offline_emissions_tracker():
 
     assert isinstance(emissions, float)
     assert emissions >= 0.0
+
+
+def test_offline_emissions_tracker_makes_no_network_requests(monkeypatch):
+    """OfflineEmissionsTracker must not reach PyPI, ip-api, Electricity Maps or the cloud."""
+    import requests
+
+    monkeypatch.setenv("ECOTRACE_GRID_API_KEY", "dummy-grid-key")
+    monkeypatch.setenv("ECOTRACE_CLOUD_KEY", "eco_usr_dummy")
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-gemini-key")
+
+    def _no_network(*args, **kwargs):
+        raise AssertionError(f"unexpected network request: {args} {kwargs}")
+
+    monkeypatch.setattr(requests, "get", _no_network)
+    monkeypatch.setattr(requests, "post", _no_network)
+    monkeypatch.setattr(requests.Session, "request", _no_network)
+
+    tracker = OfflineEmissionsTracker(project_name="no_network")
+    assert tracker._eco.offline is True
+    assert tracker._eco.region_code == "GLOBAL"
+    assert tracker._eco._exporters == []
+    tracker.start()
+    tracker.stop()

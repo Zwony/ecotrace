@@ -34,10 +34,15 @@ from .config import (
     validate_region_code,
 )
 from .cpu import get_cpu_info, load_tdp_database
-from .gpu import get_all_gpu_info, get_gpu_info
+from .gpu import _import_nvml, get_all_gpu_info, get_gpu_info
 from .hardware import HardwareMonitor
+from ._logrows import read_log_rows, run_totals, select_rows
 from .logger import logger
 from .ram import RAM_WATT_FACTORS, get_ram_info
+
+
+RUN_ID_ENV = "ECOTRACE_RUN_ID"
+RUN_LABEL_ENV = "ECOTRACE_RUN_LABEL"
 
 
 def _atexit_session_summaries():
@@ -73,8 +78,12 @@ class EcoTrace:
             intensity data. If not provided, checks the ECOTRACE_GRID_API_KEY
             environment variable. Falls back to static data if unavailable.
         check_updates: If True (default), checks PyPI for newer versions at
-            startup and prompts the user interactively. Set to False in CI/CD
-            or non-interactive environments.
+            startup and logs an upgrade notice. It never prompts or installs
+            anything. Set to False, or set ECOTRACE_NO_UPDATE_CHECK=1, to skip
+            the network request.
+        offline: If True, EcoTrace makes no network requests at all: no update
+            check, no IP-based region lookup, no live grid data and no cloud
+            export. A region of "GLOBAL" uses the global average intensity.
 
     Raises:
         TypeError: If gpu_index is not an integer or carbon_limit is not numeric.
@@ -93,8 +102,10 @@ class EcoTrace:
 
     def __init__(self, region_code="GLOBAL", carbon_limit=None, gpu_index=0,
                  api_key=None, grid_api_key=None, check_updates=True, quiet=False,
-                 on_budget_exceeded=None, session_summary=True, run_label=None):
-        if check_updates:
+                 on_budget_exceeded=None, session_summary=True, run_label=None,
+                 offline=False):
+        self.offline = bool(offline)
+        if check_updates and not self.offline:
             try:
                 from . import __version__
                 from .updater import check_for_updates
@@ -114,12 +125,16 @@ class EcoTrace:
         self.total_carbon = 0.0
         self.total_energy_kwh = 0.0
         self.gpu_index = gpu_index
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
-        self.grid_api_key = grid_api_key or os.environ.get("ECOTRACE_GRID_API_KEY")
+        if self.offline:
+            self.api_key = None
+            self.grid_api_key = None
+        else:
+            self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
+            self.grid_api_key = grid_api_key or os.environ.get("ECOTRACE_GRID_API_KEY")
         self.quiet = quiet
 
-        self._run_id = uuid.uuid4().hex[:12]
-        self._run_label = run_label or ""
+        self._run_id = os.environ.get(RUN_ID_ENV) or uuid.uuid4().hex[:12]
+        self._run_label = run_label or os.environ.get(RUN_LABEL_ENV) or ""
 
         self._on_budget_exceeded = on_budget_exceeded
         self._budget_warning_fired = False
@@ -132,7 +147,8 @@ class EcoTrace:
             os.environ.get("ECOTRACE_CLOUD_KEY") or cli_cfg.get("api_key")
         )
         self.cloud_key = cloud_key
-        if self.cloud_key and isinstance(self.cloud_key, str) and self.cloud_key.startswith("eco_usr_"):
+        if (not self.offline and self.cloud_key and isinstance(self.cloud_key, str)
+                and self.cloud_key.startswith("eco_usr_")):
             try:
                 from .exporters.cloud import CloudExporter
                 cloud_exp = CloudExporter(api_key=self.cloud_key, endpoint=cli_cfg.get("endpoint"))
@@ -147,7 +163,7 @@ class EcoTrace:
         self._constants_data = load_constants(self.json_path)
         self.tdp_db = load_tdp_database(self.csv_path)
         final_region = region_code
-        if region_code == "GLOBAL":
+        if region_code == "GLOBAL" and not self.offline:
             detected = identify_user_region()
             if detected:
                 final_region = detected
@@ -228,10 +244,18 @@ class EcoTrace:
             else:
                 logger.info("Energy Sensor : Prediction Mode (Boavizta Advanced Estimation, ~15-20% error margin)")
                 import platform
-                if platform.system() == "Linux":
-                    logger.warning("RAPL access denied! Run with 'sudo' for 0% deviation exact CPU profiling.")
-                elif platform.system() == "Darwin":
-                    logger.warning("Apple Silicon powermetrics access denied! Run with 'sudo' to allow exact energy profiling (0% deviation).")
+                if getattr(self.hardware, "rapl_permission_denied", False):
+                    logger.warning(
+                        "RAPL energy counters exist but are not readable. Run with 'sudo' or grant read "
+                        "access to /sys/class/powercap/intel-rapl to measure CPU energy from hardware counters."
+                    )
+                elif platform.system() == "Linux":
+                    logger.info("RAPL energy counters are not available on this machine; using estimation.")
+                elif platform.system() == "Darwin" and platform.machine() == "arm64":
+                    logger.warning(
+                        "Apple Silicon powermetrics is not accessible without a password. Run with 'sudo' "
+                        "to measure CPU energy with powermetrics."
+                    )
                 
             if self.ram_info and isinstance(self.ram_info, dict):
                 ram_gb = self.ram_info.get('total_gb', 0.0)
@@ -483,7 +507,8 @@ class EcoTrace:
             return
 
         # 80% early warning threshold
-        if not self._budget_warning_fired and self.total_carbon >= self.carbon_limit * 0.8:
+        if (not self._budget_warning_fired and self.total_carbon >= self.carbon_limit * 0.8
+                and self.total_carbon < self.carbon_limit):
             self._budget_warning_fired = True
             remaining = self.carbon_limit - self.total_carbon
             logger.warning(
@@ -494,6 +519,7 @@ class EcoTrace:
         # 100% budget exceeded threshold
         if not self._budget_exceeded_fired and self.total_carbon >= self.carbon_limit:
             self._budget_exceeded_fired = True
+            self._budget_warning_fired = True
             logger.warning(
                 f"CARBON BUDGET EXCEEDED after '{func_name}': "
                 f"{self.total_carbon:.6f} gCO2 (limit: {self.carbon_limit:.6f} gCO2)"
@@ -698,7 +724,7 @@ class EcoTrace:
         try:
             child_cache = {}
             next_sample_time = time.perf_counter()
-            while self._cpu_monitor_active:
+            while self._cpu_monitor_active and self._cpu_monitor_thread is threading.current_thread():
                 try:
                     total_usage = self._current_process.cpu_percent()
                     
@@ -758,16 +784,12 @@ class EcoTrace:
         if not nvidia_gpus:
             return
 
-        import importlib
         try:
-            pynvml = importlib.import_module("nvidia_ml_py")
+            pynvml = _import_nvml()
         except ImportError:
-            try:
-                pynvml = importlib.import_module("pynvml")
-            except ImportError:
-                return
+            return
 
-        while self._gpu_monitor_active:
+        while self._gpu_monitor_active and self._gpu_monitor_thread is threading.current_thread():
             try:
                 total_power_w = 0.0
                 total_util = 0.0
@@ -805,15 +827,17 @@ class EcoTrace:
 
     def _stop_cpu_monitor(self):
         """Signals the CPU sampling thread to stop only when ref count hits zero."""
+        thread_to_join = None
         with self._cpu_sample_lock:
             if self._cpu_monitor_ref_count > 0:
                 self._cpu_monitor_ref_count -= 1
-            
+
             if self._cpu_monitor_ref_count == 0 and self._cpu_monitor_active:
                 self._cpu_monitor_active = False
-                if self._cpu_monitor_thread:
-                    self._cpu_monitor_thread.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
-                    self._cpu_monitor_thread = None
+                thread_to_join, self._cpu_monitor_thread = self._cpu_monitor_thread, None
+
+        if thread_to_join is not None and thread_to_join is not threading.current_thread():
+            thread_to_join.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
 
     def _start_gpu_monitor(self):
         """Spawns the background GPU sampling thread with reference counting."""
@@ -827,15 +851,17 @@ class EcoTrace:
 
     def _stop_gpu_monitor(self):
         """Signals the GPU sampling thread to stop only when ref count hits zero."""
+        thread_to_join = None
         with self._gpu_sample_lock:
             if self._gpu_monitor_ref_count > 0:
                 self._gpu_monitor_ref_count -= 1
-            
+
             if self._gpu_monitor_ref_count == 0 and self._gpu_monitor_active:
                 self._gpu_monitor_active = False
-                if self._gpu_monitor_thread:
-                    self._gpu_monitor_thread.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
-                    self._gpu_monitor_thread = None
+                thread_to_join, self._gpu_monitor_thread = self._gpu_monitor_thread, None
+
+        if thread_to_join is not None and thread_to_join is not threading.current_thread():
+            thread_to_join.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
 
     def _get_avg_cpu_in_range(self, start_time, end_time):
         """Computes mean CPU utilization from samples within a time window.
@@ -1232,11 +1258,15 @@ class EcoTrace:
     # Reporting
     # ========================================================================
 
-    def generate_pdf_report(self, filename="ecotrace_full_report.pdf", comparison=None, cpu_samples=None, gpu_samples=None):
+    def generate_pdf_report(self, filename="ecotrace_full_report.pdf", comparison=None, cpu_samples=None,
+                            gpu_samples=None, all_runs=False):
         """Generates a comprehensive PDF audit report dynamically.
         
         If cpu_samples or gpu_samples are not provided, the engine automatically
         snapshots the internal session deques for full-history reporting.
+
+        The function history covers this session's run (or the latest run in
+        ``ecotrace_log.csv``). Pass ``all_runs=True`` to include every run.
         """
         from .report import generate_pdf_report as generate_pdf
         
@@ -1265,10 +1295,12 @@ class EcoTrace:
             comparison=comparison,
             cpu_samples=final_cpu_samples,
             gpu_samples=final_gpu_samples,
-            api_key=self.api_key
+            api_key=self.api_key,
+            run_id=self._run_id,
+            all_runs=all_runs,
         )
 
-    def export_json(self, filename="ecotrace_report.json", csv_path="ecotrace_log.csv"):
+    def export_json(self, filename="ecotrace_report.json", csv_path="ecotrace_log.csv", all_runs=False):
         """Exports session data to a structured JSON file.
 
         Combines hardware metadata, measurement history from the CSV audit
@@ -1289,6 +1321,10 @@ class EcoTrace:
                 ``ecotrace_report.json`` in the current working directory.
             csv_path: Path to the CSV audit log to read measurements from.
                 Defaults to ``ecotrace_log.csv``.
+            all_runs: If False (default), only this session's run is
+                exported (or the latest run in the log if this session has
+                not written any rows). If True, every run in the log is
+                exported.
 
         Raises:
             IOError: If the output file cannot be written.
@@ -1374,37 +1410,34 @@ class EcoTrace:
 
         if os.path.isfile(csv_path):
             try:
-                with open(csv_path, "r", encoding="utf-8") as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        try:
-                            carbon_val = float(row.get("Carbon(gCO2)", 0))
-                            duration_val = float(row.get("Duration(s)", 0))
-                        except (ValueError, TypeError):
-                            continue
+                rows = select_rows(read_log_rows(csv_path), all_runs=all_runs, run_id=self._run_id)
+                for row in rows:
+                    try:
+                        carbon_val = float(row.get("Carbon(gCO2)", 0))
+                        duration_val = float(row.get("Duration(s)", 0))
+                    except (ValueError, TypeError):
+                        continue
 
-                        record = {
-                            "date": row.get("Date", ""),
-                            "function": row.get("Function", "unknown"),
-                            "duration_s": duration_val,
-                            "carbon_gco2": carbon_val,
-                            "region": row.get("Region", ""),
-                            "avg_cpu_pct": row.get("AvgCPU(%)", "N/A"),
-                            "file_path": row.get("FilePath", "N/A"),
-                            "line": row.get("Line", "N/A"),
-                            "run_id": row.get("RunID", "N/A"),
-                            "run_label": row.get("RunLabel", ""),
-                        }
-                        measurements.append(record)
+                    record = {
+                        "date": row.get("Date", ""),
+                        "function": row.get("Function", "unknown"),
+                        "duration_s": duration_val,
+                        "carbon_gco2": carbon_val,
+                        "region": row.get("Region", ""),
+                        "avg_cpu_pct": row.get("AvgCPU(%)", "N/A"),
+                        "file_path": row.get("FilePath", "N/A"),
+                        "line": row.get("Line", "N/A"),
+                        "run_id": row.get("RunID", "N/A"),
+                        "run_label": row.get("RunLabel", ""),
+                    }
+                    measurements.append(record)
 
-                        total_carbon += carbon_val
-                        total_duration += duration_val
+                    fname = record["function"]
+                    if fname not in func_carbon_map:
+                        func_carbon_map[fname] = 0.0
+                    func_carbon_map[fname] += carbon_val
 
-                        fname = record["function"]
-                        if fname not in func_carbon_map:
-                            func_carbon_map[fname] = 0.0
-                        func_carbon_map[fname] += carbon_val
-
+                total_carbon, total_duration, _ = run_totals(rows)
             except Exception as e:
                 logger.warning(f"CSV read error, exporting metadata only: {e}")
 

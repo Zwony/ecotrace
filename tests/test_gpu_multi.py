@@ -22,7 +22,7 @@ def test_get_all_gpu_info_zero_gpus():
     mock_nvml = MagicMock()
     mock_nvml.nvmlDeviceGetCount.return_value = 0
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml, "wmi": None}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml, "wmi": None}):
         gpus = get_all_gpu_info({})
         assert gpus == []
 
@@ -36,7 +36,7 @@ def test_get_all_gpu_info_single_nvidia_gpu():
     mock_nvml.nvmlDeviceGetName.return_value = "NVIDIA GeForce RTX 4090"
     mock_nvml.nvmlDeviceGetPowerManagementLimit.return_value = 450000  # 450W
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         gpus = get_all_gpu_info({})
         assert len(gpus) == 1
         assert gpus[0]["brand"] == "NVIDIA GeForce RTX 4090"
@@ -59,7 +59,7 @@ def test_get_all_gpu_info_multiple_nvidia_gpus():
     mock_nvml.nvmlDeviceGetName.side_effect = lambda h: names[handles.index(h)]
     mock_nvml.nvmlDeviceGetPowerManagementLimit.side_effect = lambda h: tdps[handles.index(h)]
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         gpus = get_all_gpu_info({})
         assert len(gpus) == 4
         for i, g in enumerate(gpus):
@@ -82,7 +82,7 @@ def test_get_all_gpu_info_bytes_name_decoding():
     mock_nvml.nvmlDeviceGetName.return_value = b"Tesla V100-PCIE-32GB\xae"
     mock_nvml.nvmlDeviceGetPowerManagementLimit.return_value = 250000
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         gpus = get_all_gpu_info({})
         assert len(gpus) == 1
         assert "Tesla V100-PCIE-32GB" in gpus[0]["brand"]
@@ -106,7 +106,7 @@ def test_get_all_gpu_info_wmi_intel_and_amd():
     mock_wmi_module = MagicMock()
     mock_wmi_module.WMI = mock_wmi
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": None, "wmi": mock_wmi_module}):
+    with patch.dict(sys.modules, {"pynvml": None, "nvidia_ml_py": None, "wmi": mock_wmi_module}):
         gpus = get_all_gpu_info(defaults)
         assert len(gpus) == 2
         assert gpus[0]["type"] == "intel"
@@ -137,7 +137,7 @@ def test_get_all_gpu_info_nvml_init_fails_falls_back_to_wmi():
     mock_wmi_module = MagicMock()
     mock_wmi_module.WMI = mock_wmi
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml, "wmi": mock_wmi_module}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml, "wmi": mock_wmi_module}):
         gpus = get_all_gpu_info({"intel": 15.0})
         assert len(gpus) == 1
         assert gpus[0]["type"] == "intel"
@@ -153,7 +153,7 @@ def test_get_all_gpu_info_partial_device_failure():
     mock_nvml.nvmlDeviceGetName.return_value = "NVIDIA RTX 3080"
     mock_nvml.nvmlDeviceGetPowerManagementLimit.return_value = 320000
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         gpus = get_all_gpu_info({})
         assert len(gpus) == 1
         assert gpus[0]["index"] == 0
@@ -170,8 +170,8 @@ def test_get_all_gpu_power_w_empty_or_none():
 
 
 def test_get_all_gpu_power_w_missing_pynvml():
-    """Returns None if nvidia_ml_py cannot be imported."""
-    with patch.dict(sys.modules, {"nvidia_ml_py": None}):
+    """Returns None if no NVML bindings can be imported."""
+    with patch.dict(sys.modules, {"pynvml": None, "nvidia_ml_py": None}):
         assert get_all_gpu_power_w([{"type": "nvidia", "handle": MagicMock()}]) is None
 
 
@@ -183,7 +183,7 @@ def test_get_all_gpu_power_w_single_device():
 
     gpu_infos = [{"type": "nvidia", "handle": mock_handle, "index": 0}]
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         power = get_all_gpu_power_w(gpu_infos)
         assert power == pytest.approx(150.0)
 
@@ -206,7 +206,7 @@ def test_get_all_gpu_power_w_multi_device_sum():
         {"type": "nvidia", "handle": h2, "index": 2},
     ]
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         total_pwr = get_all_gpu_power_w(gpu_infos)
         assert total_pwr == pytest.approx(680.0)
 
@@ -224,7 +224,7 @@ def test_get_all_gpu_power_w_skips_non_nvidia_and_null_handles():
         {"type": "nvidia", "handle": None, "index": 3},
     ]
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         total_pwr = get_all_gpu_power_w(gpu_infos)
         assert total_pwr == pytest.approx(80.0)
         assert mock_nvml.nvmlDeviceGetPowerUsage.call_count == 1
@@ -242,7 +242,7 @@ def test_get_all_gpu_power_w_partial_device_exception():
         {"type": "nvidia", "handle": h1, "index": 1},
     ]
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         total_pwr = get_all_gpu_power_w(gpu_infos)
         assert total_pwr == pytest.approx(100.0)
 
@@ -254,7 +254,7 @@ def test_get_all_gpu_power_w_all_devices_fail():
 
     gpu_infos = [{"type": "nvidia", "handle": MagicMock(), "index": 0}]
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         assert get_all_gpu_power_w(gpu_infos) is None
 
 
@@ -271,7 +271,7 @@ def test_backward_compat_get_gpu_info_and_power():
     mock_nvml.nvmlDeviceGetPowerManagementLimit.return_value = 320000
     mock_nvml.nvmlDeviceGetPowerUsage.return_value = 160000
 
-    with patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+    with patch.dict(sys.modules, {"pynvml": mock_nvml}):
         info = get_gpu_info(0, {})
         assert info["brand"] == "NVIDIA RTX 4080"
         assert info["tdp"] == 320.0
@@ -376,7 +376,7 @@ def test_gpu_monitor_worker_samples_multiple_gpus():
     ]
 
     with patch("ecotrace.core.get_all_gpu_info", return_value=mock_gpus), \
-         patch.dict(sys.modules, {"nvidia_ml_py": mock_nvml}):
+         patch.dict(sys.modules, {"pynvml": mock_nvml}):
         eco = EcoTrace(quiet=True)
         eco._start_gpu_monitor()
         time.sleep(0.12)  # Allow ~2 samples
@@ -493,3 +493,24 @@ def test_export_json_includes_multi_gpu_metadata(tmp_path):
         assert gpu_meta["gpu_count"] == 2
         assert gpu_meta["tdp_w"] == 900.0
         assert "RTX 4090, RTX 4090" in gpu_meta["brand"]
+
+
+def test_nvml_detected_via_pynvml_module_name():
+    """GPU detection works when only ``pynvml`` exists (what nvidia-ml-py installs)."""
+    mock_nvml = MagicMock()
+    mock_nvml.nvmlDeviceGetCount.return_value = 1
+    handle = MagicMock()
+    mock_nvml.nvmlDeviceGetHandleByIndex.return_value = handle
+    mock_nvml.nvmlDeviceGetName.return_value = b"NVIDIA RTX 4090"
+    mock_nvml.nvmlDeviceGetPowerManagementLimit.return_value = 450000
+    mock_nvml.nvmlDeviceGetPowerUsage.return_value = 123000
+
+    with patch.dict(sys.modules, {"pynvml": mock_nvml, "nvidia_ml_py": None, "wmi": None}):
+        gpus = get_all_gpu_info({})
+        single = get_gpu_info(0, {})
+        assert len(gpus) == 1
+        assert gpus[0]["type"] == "nvidia"
+        assert gpus[0]["tdp"] == pytest.approx(450.0)
+        assert single["brand"] == "NVIDIA RTX 4090"
+        assert get_gpu_power_w(single) == pytest.approx(123.0)
+        assert get_all_gpu_power_w(gpus) == pytest.approx(123.0)
