@@ -6,8 +6,8 @@ authors:
     given-names: "Emre"
     email: "ecotraceteam@gmail.com"
 doi: "10.5281/zenodo.22834060"
-version: 1.9.0
-date-released: 2026-11-22
+version: 1.9.1
+date-released: 2026-12-11
 url: "https://ecotracelibrary.com"
 repository-code: "https://github.com/Zwony/ecotrace"
 license: MIT

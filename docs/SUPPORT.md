@@ -91,7 +91,7 @@ EcoTrace ships static carbon intensity averages for 209 countries and territorie
 | Command | Description |
 |---------|-------------|
 | `ecotrace run <script.py>` | Profile a script without modifying it |
-| `ecotrace gate --budget <gCO2>` | Exit code 1 if accumulated emissions exceed budget |
+| `ecotrace gate --budget <gCO2>` | Exit code 1 if the latest run exceeds the budget (`--all` for every run) |
 | `ecotrace analyze <log.csv>` | Analyze a saved CSV emission log |
 | `ecotrace export <log.csv>` | Export log to JSON |
 | `ecotrace benchmark` | Run a standard CPU benchmark and report emissions |

@@ -292,10 +292,10 @@ pytest --ecotrace
 Run the gate locally or inside custom continuous integration pipelines:
 
 ```bash
-ecotrace gate --budget 5.0 --region US
+ecotrace gate --budget 5.0
 ```
 
-If total emissions recorded in `ecotrace_log.csv` exceed the budget, the command exits with code `1` — preventing carbon-heavy regressions from merging into production.
+If the latest run recorded in `ecotrace_log.csv` (one `pytest --ecotrace` session or one `ecotrace run`) exceeds the budget, the command exits with code `1`, preventing carbon-heavy regressions from merging into production. Add `--all` to check the total of every recorded run instead.
 
 ---
 
