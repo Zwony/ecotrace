@@ -188,3 +188,46 @@ def test_get_summary_keeps_existing_key_order_with_energy_last(
     keys = list(ecotrace_instance.get_summary())
 
     assert keys == [*EXISTING_SUMMARY_KEYS, "total_energy_kwh"]
+
+
+def test_stop_monitor_does_not_wait_for_join_timeout():
+    """Stopping the monitors must not block for MONITOR_JOIN_TIMEOUT_S.
+
+    Before 1.9.1, _stop_cpu_monitor joined the sampler thread while holding
+    the lock that the sampler needs, so every tracked call took about 1 s
+    longer than the function itself.
+    """
+    eco = EcoTrace(check_updates=False, quiet=True, region_code="US")
+
+    @eco.track
+    def noop():
+        return 1
+
+    start = time.perf_counter()
+    for _ in range(5):
+        noop()
+    elapsed = time.perf_counter() - start
+    assert elapsed < eco.MONITOR_JOIN_TIMEOUT_S
+
+    start = time.perf_counter()
+    eco._start_gpu_monitor()
+    eco._stop_gpu_monitor()
+    assert time.perf_counter() - start < eco.MONITOR_JOIN_TIMEOUT_S
+
+
+def test_cpu_monitor_restart_leaves_single_sampler():
+    """A quick stop/start must not leave two sampler threads running."""
+    import threading
+
+    eco = EcoTrace(check_updates=False, quiet=True, region_code="US")
+    for _ in range(3):
+        eco._start_cpu_monitor()
+        eco._stop_cpu_monitor()
+    eco._start_cpu_monitor()
+    time.sleep(0.15)
+    eco._stop_cpu_monitor()
+    time.sleep(0.15)
+    samplers = [t for t in threading.enumerate()
+                if getattr(t, "_target", None) is not None
+                and getattr(t._target, "__self__", None) is eco]
+    assert samplers == []

@@ -1,6 +1,28 @@
+import importlib
 import os
 import sys
 from typing import Any, Dict, List, Optional
+
+
+def _import_nvml():
+    """Imports the NVML bindings shipped by the ``nvidia-ml-py`` package.
+
+    ``pip install nvidia-ml-py`` installs a module named ``pynvml``; there is
+    no ``nvidia_ml_py`` module. ``nvidia_ml_py`` is still tried as a fallback
+    for unusual vendored layouts.
+
+    Returns:
+        module: The NVML bindings module.
+
+    Raises:
+        ImportError: If no NVML bindings are installed.
+    """
+    for module_name in ("pynvml", "nvidia_ml_py"):
+        try:
+            return importlib.import_module(module_name)
+        except ImportError:
+            continue
+    raise ImportError("NVML bindings not found. Install them with: pip install nvidia-ml-py")
 
 
 def get_gpu_info(gpu_index: int, gpu_tdp_defaults: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -31,7 +53,7 @@ def get_gpu_info(gpu_index: int, gpu_tdp_defaults: Dict[str, Any]) -> Optional[D
                 os.environ["PATH"] += os.path.pathsep + p
 
     try:
-        import nvidia_ml_py as pynvml  # type: ignore
+        pynvml = _import_nvml()
         pynvml.nvmlInit()
         handle = pynvml.nvmlDeviceGetHandleByIndex(gpu_index)
         name = pynvml.nvmlDeviceGetName(handle)
@@ -78,7 +100,7 @@ def get_gpu_power_w(gpu_info: Optional[Dict[str, Any]]) -> Optional[float]:
     if not gpu_info or gpu_info.get("type") != "nvidia" or gpu_info.get("handle") is None:
         return None
     try:
-        import nvidia_ml_py as pynvml  # type: ignore
+        pynvml = _import_nvml()
         power_mw = pynvml.nvmlDeviceGetPowerUsage(gpu_info["handle"])
         return power_mw / 1000.0
     except Exception:
@@ -114,7 +136,7 @@ def get_all_gpu_info(gpu_tdp_defaults: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     # --- NVML enumeration (NVIDIA) ---
     try:
-        import nvidia_ml_py as pynvml  # type: ignore
+        pynvml = _import_nvml()
         pynvml.nvmlInit()
         device_count = pynvml.nvmlDeviceGetCount()
 
@@ -200,7 +222,7 @@ def get_all_gpu_power_w(gpu_infos: Optional[List[Dict[str, Any]]]) -> Optional[f
     measured_any = False
 
     try:
-        import nvidia_ml_py as pynvml  # type: ignore
+        pynvml = _import_nvml()
     except ImportError:
         return None
 

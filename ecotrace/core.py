@@ -34,7 +34,7 @@ from .config import (
     validate_region_code,
 )
 from .cpu import get_cpu_info, load_tdp_database
-from .gpu import get_all_gpu_info, get_gpu_info
+from .gpu import _import_nvml, get_all_gpu_info, get_gpu_info
 from .hardware import HardwareMonitor
 from .logger import logger
 from .ram import RAM_WATT_FACTORS, get_ram_info
@@ -698,7 +698,7 @@ class EcoTrace:
         try:
             child_cache = {}
             next_sample_time = time.perf_counter()
-            while self._cpu_monitor_active:
+            while self._cpu_monitor_active and self._cpu_monitor_thread is threading.current_thread():
                 try:
                     total_usage = self._current_process.cpu_percent()
                     
@@ -758,16 +758,12 @@ class EcoTrace:
         if not nvidia_gpus:
             return
 
-        import importlib
         try:
-            pynvml = importlib.import_module("nvidia_ml_py")
+            pynvml = _import_nvml()
         except ImportError:
-            try:
-                pynvml = importlib.import_module("pynvml")
-            except ImportError:
-                return
+            return
 
-        while self._gpu_monitor_active:
+        while self._gpu_monitor_active and self._gpu_monitor_thread is threading.current_thread():
             try:
                 total_power_w = 0.0
                 total_util = 0.0
@@ -805,15 +801,20 @@ class EcoTrace:
 
     def _stop_cpu_monitor(self):
         """Signals the CPU sampling thread to stop only when ref count hits zero."""
+        thread_to_join = None
         with self._cpu_sample_lock:
             if self._cpu_monitor_ref_count > 0:
                 self._cpu_monitor_ref_count -= 1
-            
+
             if self._cpu_monitor_ref_count == 0 and self._cpu_monitor_active:
                 self._cpu_monitor_active = False
-                if self._cpu_monitor_thread:
-                    self._cpu_monitor_thread.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
-                    self._cpu_monitor_thread = None
+                thread_to_join, self._cpu_monitor_thread = self._cpu_monitor_thread, None
+
+        # Join outside the lock: the worker needs the same lock to append its
+        # last sample, so joining while holding it always waits for the full
+        # MONITOR_JOIN_TIMEOUT_S.
+        if thread_to_join is not None and thread_to_join is not threading.current_thread():
+            thread_to_join.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
 
     def _start_gpu_monitor(self):
         """Spawns the background GPU sampling thread with reference counting."""
@@ -827,15 +828,20 @@ class EcoTrace:
 
     def _stop_gpu_monitor(self):
         """Signals the GPU sampling thread to stop only when ref count hits zero."""
+        thread_to_join = None
         with self._gpu_sample_lock:
             if self._gpu_monitor_ref_count > 0:
                 self._gpu_monitor_ref_count -= 1
-            
+
             if self._gpu_monitor_ref_count == 0 and self._gpu_monitor_active:
                 self._gpu_monitor_active = False
-                if self._gpu_monitor_thread:
-                    self._gpu_monitor_thread.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
-                    self._gpu_monitor_thread = None
+                thread_to_join, self._gpu_monitor_thread = self._gpu_monitor_thread, None
+
+        # Join outside the lock: the worker needs the same lock to append its
+        # last sample, so joining while holding it always waits for the full
+        # MONITOR_JOIN_TIMEOUT_S.
+        if thread_to_join is not None and thread_to_join is not threading.current_thread():
+            thread_to_join.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
 
     def _get_avg_cpu_in_range(self, start_time, end_time):
         """Computes mean CPU utilization from samples within a time window.
