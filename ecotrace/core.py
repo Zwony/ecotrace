@@ -36,8 +36,13 @@ from .config import (
 from .cpu import get_cpu_info, load_tdp_database
 from .gpu import _import_nvml, get_all_gpu_info, get_gpu_info
 from .hardware import HardwareMonitor
+from ._logrows import read_log_rows, run_totals, select_rows
 from .logger import logger
 from .ram import RAM_WATT_FACTORS, get_ram_info
+
+
+RUN_ID_ENV = "ECOTRACE_RUN_ID"
+RUN_LABEL_ENV = "ECOTRACE_RUN_LABEL"
 
 
 def _atexit_session_summaries():
@@ -128,8 +133,10 @@ class EcoTrace:
             self.grid_api_key = grid_api_key or os.environ.get("ECOTRACE_GRID_API_KEY")
         self.quiet = quiet
 
-        self._run_id = uuid.uuid4().hex[:12]
-        self._run_label = run_label or ""
+        # ``ecotrace run`` sets these so instances created inside the script
+        # write their rows under the CLI session's RunID.
+        self._run_id = os.environ.get(RUN_ID_ENV) or uuid.uuid4().hex[:12]
+        self._run_label = run_label or os.environ.get(RUN_LABEL_ENV) or ""
 
         self._on_budget_exceeded = on_budget_exceeded
         self._budget_warning_fired = False
@@ -493,8 +500,10 @@ class EcoTrace:
         if self.carbon_limit is None:
             return
 
-        # 80% early warning threshold
-        if not self._budget_warning_fired and self.total_carbon >= self.carbon_limit * 0.8:
+        # 80% early warning threshold (skipped when the same call already
+        # crossed 100%, so the user does not see both messages at once)
+        if (not self._budget_warning_fired and self.total_carbon >= self.carbon_limit * 0.8
+                and self.total_carbon < self.carbon_limit):
             self._budget_warning_fired = True
             remaining = self.carbon_limit - self.total_carbon
             logger.warning(
@@ -505,6 +514,7 @@ class EcoTrace:
         # 100% budget exceeded threshold
         if not self._budget_exceeded_fired and self.total_carbon >= self.carbon_limit:
             self._budget_exceeded_fired = True
+            self._budget_warning_fired = True
             logger.warning(
                 f"CARBON BUDGET EXCEEDED after '{func_name}': "
                 f"{self.total_carbon:.6f} gCO2 (limit: {self.carbon_limit:.6f} gCO2)"
@@ -1249,11 +1259,15 @@ class EcoTrace:
     # Reporting
     # ========================================================================
 
-    def generate_pdf_report(self, filename="ecotrace_full_report.pdf", comparison=None, cpu_samples=None, gpu_samples=None):
+    def generate_pdf_report(self, filename="ecotrace_full_report.pdf", comparison=None, cpu_samples=None,
+                            gpu_samples=None, all_runs=False):
         """Generates a comprehensive PDF audit report dynamically.
         
         If cpu_samples or gpu_samples are not provided, the engine automatically
         snapshots the internal session deques for full-history reporting.
+
+        The function history covers this session's run (or the latest run in
+        ``ecotrace_log.csv``). Pass ``all_runs=True`` to include every run.
         """
         from .report import generate_pdf_report as generate_pdf
         
@@ -1282,10 +1296,12 @@ class EcoTrace:
             comparison=comparison,
             cpu_samples=final_cpu_samples,
             gpu_samples=final_gpu_samples,
-            api_key=self.api_key
+            api_key=self.api_key,
+            run_id=self._run_id,
+            all_runs=all_runs,
         )
 
-    def export_json(self, filename="ecotrace_report.json", csv_path="ecotrace_log.csv"):
+    def export_json(self, filename="ecotrace_report.json", csv_path="ecotrace_log.csv", all_runs=False):
         """Exports session data to a structured JSON file.
 
         Combines hardware metadata, measurement history from the CSV audit
@@ -1306,6 +1322,10 @@ class EcoTrace:
                 ``ecotrace_report.json`` in the current working directory.
             csv_path: Path to the CSV audit log to read measurements from.
                 Defaults to ``ecotrace_log.csv``.
+            all_runs: If False (default), only this session's run is
+                exported (or the latest run in the log if this session has
+                not written any rows). If True, every run in the log is
+                exported.
 
         Raises:
             IOError: If the output file cannot be written.
@@ -1391,37 +1411,34 @@ class EcoTrace:
 
         if os.path.isfile(csv_path):
             try:
-                with open(csv_path, "r", encoding="utf-8") as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        try:
-                            carbon_val = float(row.get("Carbon(gCO2)", 0))
-                            duration_val = float(row.get("Duration(s)", 0))
-                        except (ValueError, TypeError):
-                            continue
+                rows = select_rows(read_log_rows(csv_path), all_runs=all_runs, run_id=self._run_id)
+                for row in rows:
+                    try:
+                        carbon_val = float(row.get("Carbon(gCO2)", 0))
+                        duration_val = float(row.get("Duration(s)", 0))
+                    except (ValueError, TypeError):
+                        continue
 
-                        record = {
-                            "date": row.get("Date", ""),
-                            "function": row.get("Function", "unknown"),
-                            "duration_s": duration_val,
-                            "carbon_gco2": carbon_val,
-                            "region": row.get("Region", ""),
-                            "avg_cpu_pct": row.get("AvgCPU(%)", "N/A"),
-                            "file_path": row.get("FilePath", "N/A"),
-                            "line": row.get("Line", "N/A"),
-                            "run_id": row.get("RunID", "N/A"),
-                            "run_label": row.get("RunLabel", ""),
-                        }
-                        measurements.append(record)
+                    record = {
+                        "date": row.get("Date", ""),
+                        "function": row.get("Function", "unknown"),
+                        "duration_s": duration_val,
+                        "carbon_gco2": carbon_val,
+                        "region": row.get("Region", ""),
+                        "avg_cpu_pct": row.get("AvgCPU(%)", "N/A"),
+                        "file_path": row.get("FilePath", "N/A"),
+                        "line": row.get("Line", "N/A"),
+                        "run_id": row.get("RunID", "N/A"),
+                        "run_label": row.get("RunLabel", ""),
+                    }
+                    measurements.append(record)
 
-                        total_carbon += carbon_val
-                        total_duration += duration_val
+                    fname = record["function"]
+                    if fname not in func_carbon_map:
+                        func_carbon_map[fname] = 0.0
+                    func_carbon_map[fname] += carbon_val
 
-                        fname = record["function"]
-                        if fname not in func_carbon_map:
-                            func_carbon_map[fname] = 0.0
-                        func_carbon_map[fname] += carbon_val
-
+                total_carbon, total_duration, _ = run_totals(rows)
             except Exception as e:
                 logger.warning(f"CSV read error, exporting metadata only: {e}")
 

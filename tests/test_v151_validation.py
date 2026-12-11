@@ -223,3 +223,13 @@ def test_ecotrace_ml_snapshot_and_epoch_logging(tmp_path):
         co2 = ml_tracker.log_epoch(epoch=1, energy_j=3600.0, duration_s=10.0, metrics={"loss": 0.25})
         assert co2 > 0.0
         mock_open.assert_called_once()
+
+
+def test_carbon_budget_jump_past_limit_logs_only_exceeded():
+    """A single call that crosses 100% must not also log the 80% warning."""
+    eco = EcoTrace(carbon_limit=0.010, quiet=True, check_updates=False)
+    with patch("ecotrace.core.logger.warning") as mock_warning:
+        eco._accumulate_carbon(0.020, "big_fn", 1.0)
+    messages = [str(c.args[0]) for c in mock_warning.call_args_list]
+    assert any("EXCEEDED" in m for m in messages)
+    assert not any("80%" in m for m in messages)
