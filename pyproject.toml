@@ -49,6 +49,9 @@ all = ["nvidia-ml-py", "google-generativeai", "starlette", "flask", "django", "c
 [project.scripts]
 ecotrace = "ecotrace.cli:main"
 
+[project.entry-points.pytest11]
+"ecotrace.plugins.pytest_plugin" = "ecotrace.plugins.pytest_plugin"
+
 [project.urls]
 Homepage = "https://github.com/Zwony/ecotrace"
 Repository = "https://github.com/Zwony/ecotrace"

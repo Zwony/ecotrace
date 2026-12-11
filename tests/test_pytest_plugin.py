@@ -5,6 +5,18 @@ import pytest
 from ecotrace.plugins import pytest_plugin
 
 
+@pytest.fixture(autouse=True)
+def _restore_plugin_state():
+    """The plugin is auto-loaded via pytest11, so tests that swap its module
+    globals must restore them before the next test runs."""
+    saved_instance = pytest_plugin.ecotrace_instance
+    saved_emissions = dict(pytest_plugin.test_emissions)
+    yield
+    pytest_plugin.ecotrace_instance = saved_instance
+    pytest_plugin.test_emissions.clear()
+    pytest_plugin.test_emissions.update(saved_emissions)
+
+
 def test_pytest_addoption():
     parser = MagicMock()
     group = MagicMock()
@@ -101,3 +113,29 @@ def test_pytest_terminal_summary_active():
     pytest_plugin.pytest_terminal_summary(reporter, 0, config)
     reporter.section.assert_called_once()
     assert reporter.write_line.call_count >= 5
+
+
+def test_plugin_registered_as_pytest11_entry_point():
+    """`pytest --ecotrace` needs the plugin to be auto-loaded via pytest11.
+
+    The entry point name matches the module path so that the older
+    `-p ecotrace.plugins.pytest_plugin` workaround keeps working too.
+    """
+    import tomllib
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    entry_points = data["project"]["entry-points"]["pytest11"]
+    assert entry_points == {
+        "ecotrace.plugins.pytest_plugin": "ecotrace.plugins.pytest_plugin"
+    }
+
+
+def test_plugin_is_inert_without_flag():
+    """Without --ecotrace the auto-loaded plugin must not create an EcoTrace."""
+    config = MagicMock()
+    config.getoption.return_value = False
+    with patch("ecotrace.plugins.pytest_plugin.EcoTrace") as mock_eco:
+        pytest_plugin.pytest_configure(config)
+    mock_eco.assert_not_called()
