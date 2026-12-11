@@ -73,8 +73,9 @@ class EcoTrace:
             intensity data. If not provided, checks the ECOTRACE_GRID_API_KEY
             environment variable. Falls back to static data if unavailable.
         check_updates: If True (default), checks PyPI for newer versions at
-            startup and prompts the user interactively. Set to False in CI/CD
-            or non-interactive environments.
+            startup and logs an upgrade notice. It never prompts or installs
+            anything. Set to False, or set ECOTRACE_NO_UPDATE_CHECK=1, to skip
+            the network request.
 
     Raises:
         TypeError: If gpu_index is not an integer or carbon_limit is not numeric.
