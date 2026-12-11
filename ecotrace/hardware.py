@@ -14,6 +14,7 @@ class HardwareMonitor:
 
     def __init__(self):
         self.system = platform.system()
+        self.rapl_permission_denied = False
         self.rapl_available = self._check_rapl()
         self.apple_silicon_available = self._check_apple_silicon()
 
@@ -31,6 +32,7 @@ class HardwareMonitor:
             except (PermissionError, IOError):
                 # Fail silently to preserve the zero-config experience.
                 logger.debug("RAPL found but permission denied.")
+                self.rapl_permission_denied = True
                 return False
         return False
 

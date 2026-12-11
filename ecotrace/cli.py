@@ -372,15 +372,28 @@ def _format_masked_key(raw_input: str) -> str:
     return f"{raw_input[:11]}...{raw_input[-4:]}"
 
 
+def _is_secure_endpoint(url):
+    """Returns True for https URLs, or http URLs that point at this machine."""
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return True
+    return parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
+
+
 def _cmd_login(args):
     """Authenticates the terminal by saving an ingestion key to ~/.ecotrace/config.json."""
     from .config import save_cli_config, get_cli_config_path, load_cli_config
     _print_banner()
     
     user_cred = getattr(args, 'key', None)
-    if not user_cred:
+    if user_cred:
+        print("[WARNING] Keys passed with --key can end up in your shell history. "
+              "Run 'ecotrace login' without --key to enter it at a hidden prompt.")
+    else:
         try:
-            user_cred = input("Enter your EcoTrace Ingestion Key (eco_usr_...): ").strip()
+            import getpass
+            user_cred = getpass.getpass("Enter your EcoTrace Ingestion Key (eco_usr_...): ").strip()
         except (KeyboardInterrupt, EOFError):
             print("\nAborted.")
             sys.exit(1)
@@ -392,6 +405,10 @@ def _cmd_login(args):
         
     default_ep = os.environ.get("ECOTRACE_INGEST_URL", "https://ecotracelibrary.com/api/metrics/ingest")
     endpoint = (getattr(args, 'endpoint', None) or default_ep).strip()
+    if not _is_secure_endpoint(endpoint):
+        print(f"[ERROR] Refusing insecure endpoint: {endpoint}")
+        print("Use an https:// URL (http:// is only allowed for localhost).")
+        sys.exit(1)
     cfg = load_cli_config()
     cfg["api_key"] = user_cred
     cfg["endpoint"] = endpoint

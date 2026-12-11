@@ -244,10 +244,18 @@ class EcoTrace:
             else:
                 logger.info("Energy Sensor : Prediction Mode (Boavizta Advanced Estimation, ~15-20% error margin)")
                 import platform
-                if platform.system() == "Linux":
-                    logger.warning("RAPL access denied! Run with 'sudo' for 0% deviation exact CPU profiling.")
-                elif platform.system() == "Darwin":
-                    logger.warning("Apple Silicon powermetrics access denied! Run with 'sudo' to allow exact energy profiling (0% deviation).")
+                if getattr(self.hardware, "rapl_permission_denied", False):
+                    logger.warning(
+                        "RAPL energy counters exist but are not readable. Run with 'sudo' or grant read "
+                        "access to /sys/class/powercap/intel-rapl to measure CPU energy from hardware counters."
+                    )
+                elif platform.system() == "Linux":
+                    logger.info("RAPL energy counters are not available on this machine; using estimation.")
+                elif platform.system() == "Darwin" and platform.machine() == "arm64":
+                    logger.warning(
+                        "Apple Silicon powermetrics is not accessible without a password. Run with 'sudo' "
+                        "to measure CPU energy with powermetrics."
+                    )
                 
             if self.ram_info and isinstance(self.ram_info, dict):
                 ram_gb = self.ram_info.get('total_gb', 0.0)

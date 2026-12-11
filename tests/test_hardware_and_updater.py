@@ -127,3 +127,20 @@ def test_updater_check_for_updates_noop():
 
     with patch("ecotrace.updater._fetch_latest_version", return_value=None):
         updater.check_for_updates("1.0.0")
+
+
+def test_hardware_flags_unreadable_rapl(tmp_path):
+    with patch("platform.system", return_value="Linux"), \
+         patch("os.path.exists", return_value=True), \
+         patch("builtins.open", side_effect=PermissionError()):
+        hw = HardwareMonitor()
+    assert hw.rapl_available is False
+    assert hw.rapl_permission_denied is True
+
+
+def test_hardware_missing_rapl_is_not_permission_problem():
+    with patch("platform.system", return_value="Linux"), \
+         patch("os.path.exists", return_value=False):
+        hw = HardwareMonitor()
+    assert hw.rapl_available is False
+    assert hw.rapl_permission_denied is False
