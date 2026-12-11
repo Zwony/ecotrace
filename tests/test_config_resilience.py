@@ -207,3 +207,14 @@ def test_login_prompt_hides_key(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("input() must not be used for keys"))
     _cmd_login(SimpleNamespace(key=None, endpoint="https://ecotracelibrary.com/api/metrics/ingest"))
     assert "eco_usr_hidden" in cfg_path.read_text()
+
+
+def test_login_output_never_shows_key(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from ecotrace.cli import _cmd_login
+
+    monkeypatch.setattr("ecotrace.config.get_cli_config_path", lambda: str(tmp_path / "config.json"))
+    _cmd_login(SimpleNamespace(key="eco_usr_abcdefghijklmnop", endpoint="https://ecotracelibrary.com/api/metrics/ingest"))
+    out = capsys.readouterr().out
+    assert "abc" not in out
+    assert "mnop" not in out

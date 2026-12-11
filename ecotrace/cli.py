@@ -365,13 +365,6 @@ def _print_function_table(sorted_funcs, total_carbon, total_duration):
         print(f"  ... and {len(sorted_funcs) - 10} more functions (included in TOTAL)")
 
 
-def _format_masked_key(raw_input: str) -> str:
-    """Returns a sanitized, truncated string representation for terminal status display."""
-    if not raw_input or not isinstance(raw_input, str) or not raw_input.startswith("eco_usr_") or len(raw_input) < 15:
-        return "eco_usr_***"
-    return f"{raw_input[:11]}...{raw_input[-4:]}"
-
-
 def _is_secure_endpoint(url):
     """Returns True for https URLs, or http URLs that point at this machine."""
     from urllib.parse import urlparse
@@ -416,9 +409,8 @@ def _cmd_login(args):
     
     if save_cli_config(cfg):
         path = get_cli_config_path()
-        masked_id = _format_masked_key(user_cred)
         print(f"[SUCCESS] Saved EcoTrace cloud credentials to: {path}")
-        print(f"  Account Profile ID : {masked_id}")
+        print("  Account Profile ID : [HIDDEN]")
         print(f"  Ingest Endpoint    : {endpoint}")
         print("\nAll subsequent 'ecotrace run' calls will automatically stream to your web dashboard!")
     else:

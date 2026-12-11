@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ecotrace gate`, `ecotrace analyze`, PDF reports and JSON exports use the latest run by default instead of the whole CSV history. Pass `--all` to include every run.
 - The update check logs a message instead of prompting or upgrading the package.
-- `~/.ecotrace/config.json` is written with owner-only permissions. `ecotrace login` reads the key at a hidden prompt and rejects `http://` endpoints other than localhost.
+- `~/.ecotrace/config.json` is written with owner-only permissions. `ecotrace login` reads the key at a hidden prompt, no longer prints part of it, and rejects `http://` endpoints other than localhost.
 - `ecotrace gate --region` is ignored and says so.
 
 ### Fixed

@@ -51,7 +51,7 @@ All users of v1.9.0 should upgrade. Web services using the Flask, FastAPI or Dja
 
 ### 10. Configuration File and Login Hardening
 - `~/.ecotrace/config.json` is now written with owner-only permissions (`0600`).
-- `ecotrace login` reads the key at a hidden prompt when it is not given on the command line, warns that `--key` can end up in shell history, and rejects `http://` endpoints other than localhost.
+- `ecotrace login` reads the key at a hidden prompt when it is not given on the command line, warns that `--key` can end up in shell history, no longer prints part of the key, and rejects `http://` endpoints other than localhost.
 
 ### 11. CLI and Budget Polish
 - `ecotrace gate --region` is accepted for compatibility but ignored, because carbon is computed when it is measured; the command now says so.
