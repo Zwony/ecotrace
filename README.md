@@ -6,7 +6,7 @@
 
 ### High-Precision Energy and Emissions Instrumentation
 ---
-**v1.9.0 - Observability & Reporting Release.** Prometheus Pushgateway metrics, Markdown and HTML session reports, and a Polars profiling example. Requires Python 3.11 or later.
+**v1.9.1 - Stability & Correctness Release.** Removes the one-second delay on every tracked call, restores NVIDIA GPU detection, makes offline mode network-free, and registers the pytest plugin automatically. Requires Python 3.11 or later.
 ---
 
 **EcoTrace is a lightweight, zero-configuration hardware profiler for Python applications, AI training pipelines, and LLM workloads. Measure exact process-scoped energy consumption (Joules/kWh), runtime latency, and operational carbon footprint ($gCO_2$) without background daemons.**
@@ -48,12 +48,14 @@ Hardware-Level Telemetry (RAPL / NVML / Apple Silicon) • Process-Scoped Isolat
 
 ---
 
-## Core Features in v1.9.0
+## Core Features in v1.9.1
 
-- **Prometheus Pushgateway** sends carbon emissions and execution duration metrics for each tracked function and run.
-- **Markdown and HTML session reports** render session summaries that include cumulative energy in kWh.
-- **Polars profiling example** shows how to measure eager operations and lazy pipelines.
-- **CI/CD and Docker troubleshooting** covers sensor fallbacks and setup in the FAQ.
+- **Faster tracked calls**: `@eco.track`, `track_block`, the middleware and the pytest plugin no longer wait about one second per call.
+- **NVIDIA GPU detection restored** through the `pynvml` module installed by `nvidia-ml-py`.
+- **Offline means offline**: `EcoTrace(offline=True)` and `OfflineEmissionsTracker` make no network requests; the update check never prompts or self-upgrades.
+- **`pytest --ecotrace` works out of the box** through a registered `pytest11` entry point.
+- **Reports and `ecotrace gate` use the latest run** by default; pass `--all` to include every recorded run.
+- Since v1.9.0: Prometheus Pushgateway metrics, Markdown and HTML session reports, and a Polars profiling example.
 
 ---
 
