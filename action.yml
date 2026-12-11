@@ -7,7 +7,7 @@ inputs:
     required: true
     default: '10.0'
   region:
-    description: 'ISO 3166-1 alpha-2 region code for carbon intensity (e.g., US, TR, FR).'
+    description: 'Ignored; kept for compatibility. Carbon is computed when it is measured.'
     required: false
     default: 'GLOBAL'
   project_path:

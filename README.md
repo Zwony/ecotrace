@@ -97,8 +97,9 @@ process_data()
 Profile any standalone Python script or training run without changing a single line of source code:
 
 ```bash
-# Run script with terminal ASCII breakdown table
-ecotrace run my_script.py --table
+ecotrace run my_script.py
+# Show the per-function breakdown as a terminal table
+ecotrace analyze --table
 ```
 
 ### Option 3: LangChain & AI Agent Callback (LLM Profiling)
@@ -275,10 +276,9 @@ Enforce carbon emission budgets directly in your GitHub pull requests. Add this 
   run: pytest --ecotrace
 
 - name: EcoTrace Carbon Gate
-  uses: Zwony/ecotrace@v1.7.0
+  uses: Zwony/ecotrace@v1.9.1
   with:
-    budget: '5.0'    # Fails pipeline if total test emissions exceed 5.0 gCO2
-    region: 'US'
+    budget: '5.0'    # Fails pipeline if the latest run's emissions exceed 5.0 gCO2
 ```
 
 ### Pytest Plugin Integration
@@ -301,7 +301,7 @@ If total emissions recorded in `ecotrace_log.csv` exceed the budget, the command
 
 ## Why EcoTrace?
 
-| Feature | **EcoTrace v1.6** | CodeCarbon | CarbonTracker |
+| Feature | **EcoTrace** | CodeCarbon | CarbonTracker |
 |---|:---:|:---:|:---:|
 | **Sampling Interval** | **50ms** | 15s | Per Epoch |
 | **Isolation** | **Process-scoped** | System-wide | System-wide |
@@ -336,17 +336,7 @@ EcoTrace includes a reproducible [**Academic Benchmark Suite**](benchmarks/) des
 
 ### Citing EcoTrace
 
-If you use EcoTrace or its benchmark suite in scientific publications:
-
-```bibtex
-@software{ozkal2026ecotrace,
-  author = {Ozkal, Emre},
-  title = {EcoTrace: High-Precision Energy and Emissions Instrumentation for Python},
-  year = {2026},
-  url = {https://github.com/Zwony/ecotrace},
-  version = {1.6.0}
-}
-```
+If you use EcoTrace or its benchmark suite in scientific publications, please use the entry in [Citation](#citation).
 
 ---
 
@@ -373,7 +363,7 @@ If you use EcoTrace in academic research or sustainability audits, please cite:
   title = {EcoTrace: High-Precision Energy and Emissions Instrumentation for Python},
   year = {2026},
   publisher = {Zenodo},
-  version = {v1.9.0},
+  version = {v1.9.1},
   doi = {10.5281/zenodo.22834060},
   url = {https://doi.org/10.5281/zenodo.22834060}
 }

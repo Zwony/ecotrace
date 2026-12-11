@@ -165,8 +165,8 @@ class TestAutoUpdater(unittest.TestCase):
                 check_for_updates("6.0.0")
                 mock_input.assert_not_called()
 
-    def test_check_for_updates_user_declines(self):
-        """Verifies that user declining ('n') doesn't trigger pip upgrade."""
+    def test_check_for_updates_newer_version_only_logs(self):
+        """Verifies that a newer release is reported without prompting or running pip."""
         from ecotrace.updater import check_for_updates
 
         mock_response = MagicMock()
@@ -176,29 +176,13 @@ class TestAutoUpdater(unittest.TestCase):
         }
 
         with patch("requests.get", return_value=mock_response):
-            with patch("builtins.input", return_value="n"):
+            with patch("builtins.input") as mock_input:
                 with patch("subprocess.run") as mock_subprocess:
-                    check_for_updates("6.0.0")
+                    with self.assertLogs("ecotrace", level="INFO") as logs:
+                        check_for_updates("6.0.0")
+                    mock_input.assert_not_called()
                     mock_subprocess.assert_not_called()
-
-    def test_check_for_updates_user_accepts(self):
-        """Verifies that user accepting ('y') triggers pip upgrade."""
-        from ecotrace.updater import check_for_updates
-
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.json.return_value = {
-            "info": {"version": "7.0.0"}
-        }
-
-        mock_pip = MagicMock()
-        mock_pip.returncode = 0
-
-        with patch("requests.get", return_value=mock_response):
-            with patch("builtins.input", return_value="y"):
-                with patch("subprocess.run", return_value=mock_pip) as mock_subprocess:
-                    check_for_updates("6.0.0")
-                    mock_subprocess.assert_called_once()
+        self.assertTrue(any("pip install --upgrade ecotrace" in line for line in logs.output))
 
     def test_check_for_updates_network_failure_silent(self):
         """Verifies that network failure doesn't raise or print errors."""

@@ -464,8 +464,6 @@ def test_cli_reset_success(tmp_path, capsys):
     assert not os.path.exists(csv_file)
 
 
-
-
 _LOG_HEADER = "Date,Function,Duration(s),Carbon(gCO2),Region,AvgCPU(%),FilePath,Line,RunID,RunLabel\n"
 
 

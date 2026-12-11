@@ -32,7 +32,7 @@ To guarantee that no request is made, use `EcoTrace(offline=True)` or `OfflineEm
 
 ## Global Coverage
 
-EcoTrace supports 50+ regions using static IEA 2024 carbon intensity averages and live zone mappings via Electricity Maps.
+EcoTrace ships static carbon intensity averages for 209 countries and territories (Ember Climate) and can use live zone data from Electricity Maps. The table below lists a selection.
 
 | Code | Country | gCO2/kWh | | Code | Country | gCO2/kWh |
 |------|---------|----------:|-|------|---------|----------:|
