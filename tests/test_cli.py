@@ -466,10 +466,6 @@ def test_cli_reset_success(tmp_path, capsys):
 
 
 
-# =========================================================================
-# 1.9.1 regressions: run scope, history aggregation and `ecotrace run`
-# =========================================================================
-
 _LOG_HEADER = "Date,Function,Duration(s),Carbon(gCO2),Region,AvgCPU(%),FilePath,Line,RunID,RunLabel\n"
 
 
@@ -483,7 +479,7 @@ def _write_two_run_log(path):
 
 
 def test_cli_gate_uses_latest_run_and_counts_script_once(tmp_path, capsys):
-    """gate looked at every run ever logged and summed nested rows twice."""
+    """gate checks the latest run and counts an `ecotrace run` script once."""
     log = tmp_path / "ecotrace_log.csv"
     _write_two_run_log(log)
     with patch.object(sys, "argv", ["ecotrace", "gate", "--budget", "1.0", "-f", str(log)]):
@@ -492,7 +488,7 @@ def test_cli_gate_uses_latest_run_and_counts_script_once(tmp_path, capsys):
     out = capsys.readouterr().out
     assert exc.value.code == 0
     assert "latest run (run_new)" in out
-    assert "0.50000000" in out  # the cli:: row covers the nested `work` row
+    assert "0.50000000" in out
 
     with patch.object(sys, "argv", ["ecotrace", "gate", "--budget", "1.0", "--all", "-f", str(log)]):
         with pytest.raises(SystemExit) as exc:

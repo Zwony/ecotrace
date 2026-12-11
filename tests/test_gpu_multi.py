@@ -495,16 +495,8 @@ def test_export_json_includes_multi_gpu_metadata(tmp_path):
         assert "RTX 4090, RTX 4090" in gpu_meta["brand"]
 
 
-# =========================================================================
-# Regression: nvidia-ml-py installs a module named ``pynvml``
-# =========================================================================
-
 def test_nvml_detected_via_pynvml_module_name():
-    """GPU detection works when only ``pynvml`` exists (what nvidia-ml-py installs).
-
-    Before 1.9.1, gpu.py imported ``nvidia_ml_py``, a module that the
-    nvidia-ml-py package does not provide, so NVIDIA GPUs were never found.
-    """
+    """GPU detection works when only ``pynvml`` exists (what nvidia-ml-py installs)."""
     mock_nvml = MagicMock()
     mock_nvml.nvmlDeviceGetCount.return_value = 1
     handle = MagicMock()

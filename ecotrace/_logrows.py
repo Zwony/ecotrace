@@ -1,11 +1,4 @@
-"""Helpers for reading the ``ecotrace_log.csv`` audit log.
-
-Every EcoTrace session writes its rows with a ``RunID``. Reports, gates and
-analyses use these helpers so that, by default, they look at the latest run
-only instead of every run ever recorded in the same file, and so that a run
-started with ``ecotrace run`` is not counted twice (once for the whole script
-and once for each function tracked inside it).
-"""
+"""Helpers for reading the ``ecotrace_log.csv`` audit log by run."""
 
 import csv
 import os

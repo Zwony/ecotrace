@@ -191,12 +191,7 @@ def test_get_summary_keeps_existing_key_order_with_energy_last(
 
 
 def test_stop_monitor_does_not_wait_for_join_timeout():
-    """Stopping the monitors must not block for MONITOR_JOIN_TIMEOUT_S.
-
-    Before 1.9.1, _stop_cpu_monitor joined the sampler thread while holding
-    the lock that the sampler needs, so every tracked call took about 1 s
-    longer than the function itself.
-    """
+    """Stopping the monitors must not block for MONITOR_JOIN_TIMEOUT_S."""
     eco = EcoTrace(check_updates=False, quiet=True, region_code="US")
 
     @eco.track

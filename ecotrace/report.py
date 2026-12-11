@@ -277,8 +277,6 @@ def generate_pdf_report(
                 pdf.set_font("helvetica", 'B', 12)
                 pdf.cell(0, 10, " CPU Usage Over Time (Core-Normalized)", ln=True, fill=True)
                 pdf.ln()
-                # Let the image flow from the cursor so the text below it
-                # starts after the image instead of on top of it.
                 pdf.image(chart_path, x=10, w=190)
                 pdf.ln(2)
 

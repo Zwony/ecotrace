@@ -133,8 +133,6 @@ class EcoTrace:
             self.grid_api_key = grid_api_key or os.environ.get("ECOTRACE_GRID_API_KEY")
         self.quiet = quiet
 
-        # ``ecotrace run`` sets these so instances created inside the script
-        # write their rows under the CLI session's RunID.
         self._run_id = os.environ.get(RUN_ID_ENV) or uuid.uuid4().hex[:12]
         self._run_label = run_label or os.environ.get(RUN_LABEL_ENV) or ""
 
@@ -500,8 +498,7 @@ class EcoTrace:
         if self.carbon_limit is None:
             return
 
-        # 80% early warning threshold (skipped when the same call already
-        # crossed 100%, so the user does not see both messages at once)
+        # 80% early warning threshold
         if (not self._budget_warning_fired and self.total_carbon >= self.carbon_limit * 0.8
                 and self.total_carbon < self.carbon_limit):
             self._budget_warning_fired = True
@@ -831,9 +828,6 @@ class EcoTrace:
                 self._cpu_monitor_active = False
                 thread_to_join, self._cpu_monitor_thread = self._cpu_monitor_thread, None
 
-        # Join outside the lock: the worker needs the same lock to append its
-        # last sample, so joining while holding it always waits for the full
-        # MONITOR_JOIN_TIMEOUT_S.
         if thread_to_join is not None and thread_to_join is not threading.current_thread():
             thread_to_join.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
 
@@ -858,9 +852,6 @@ class EcoTrace:
                 self._gpu_monitor_active = False
                 thread_to_join, self._gpu_monitor_thread = self._gpu_monitor_thread, None
 
-        # Join outside the lock: the worker needs the same lock to append its
-        # last sample, so joining while holding it always waits for the full
-        # MONITOR_JOIN_TIMEOUT_S.
         if thread_to_join is not None and thread_to_join is not threading.current_thread():
             thread_to_join.join(timeout=self.MONITOR_JOIN_TIMEOUT_S)
 

@@ -88,15 +88,11 @@ def _cmd_run(args):
     eco = EcoTrace(region_code=args.region, check_updates=False, quiet=False,
                    run_label=getattr(args, 'label', None))
 
-    # Mirror ``python script.py``: argv starts with the script path and the
-    # script's own folder is first on sys.path, so sibling imports work.
     original_argv = sys.argv[:]
     original_sys_path = sys.path[:]
     sys.argv = [script_path] + args.script_args
     sys.path.insert(0, os.path.dirname(os.path.abspath(script_path)))
 
-    # EcoTrace instances created inside the script join this run, so their
-    # rows share one RunID and reports do not count the script twice.
     original_env = {k: os.environ.get(k) for k in (RUN_ID_ENV, RUN_LABEL_ENV)}
     os.environ[RUN_ID_ENV] = eco._run_id
     if eco._run_label:

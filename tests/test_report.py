@@ -144,9 +144,8 @@ def _record_pdf_layout(monkeypatch):
         top = self.y if y is None else y
         page_before = self.page
         result = orig_image(self, name, x, y, w, h, *args, **kwargs)
-        if self.page != page_before:  # flowing image moved to a new page
+        if self.page != page_before:
             top = self.t_margin
-        # Flowing mode moves the cursor to the image bottom; a fixed y does not.
         bottom = self.y if y is None else None
         images.append((self.page, top, bottom))
         return result
@@ -161,7 +160,7 @@ def _record_pdf_layout(monkeypatch):
 
 
 def test_pdf_chart_pages_do_not_overlap_text(tmp_path, monkeypatch):
-    """Text after a chart must start below the chart (1.9.0 drew it on top)."""
+    """Text after a chart starts below the chart."""
     images, cells = _record_pdf_layout(monkeypatch)
     report.generate_pdf_report(
         filename=str(tmp_path / "layout.pdf"),

@@ -7,8 +7,7 @@ from ecotrace.plugins import pytest_plugin
 
 @pytest.fixture(autouse=True)
 def _restore_plugin_state():
-    """The plugin is auto-loaded via pytest11, so tests that swap its module
-    globals must restore them before the next test runs."""
+    """Restores the plugin's module globals after each test."""
     saved_instance = pytest_plugin.ecotrace_instance
     saved_emissions = dict(pytest_plugin.test_emissions)
     yield
@@ -116,11 +115,7 @@ def test_pytest_terminal_summary_active():
 
 
 def test_plugin_registered_as_pytest11_entry_point():
-    """`pytest --ecotrace` needs the plugin to be auto-loaded via pytest11.
-
-    The entry point name matches the module path so that the older
-    `-p ecotrace.plugins.pytest_plugin` workaround keeps working too.
-    """
+    """The plugin is auto-loaded via pytest11 under its module path."""
     import tomllib
     from pathlib import Path
 
