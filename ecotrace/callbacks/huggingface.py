@@ -110,7 +110,7 @@ class EcoTraceCallback(TrainerCallback):
     ) -> None:
         """Injects carbon emission metrics into Trainer logs for dashboards like WandB/TensorBoard."""
         if logs is not None and isinstance(logs, dict):
-            current_g = getattr(self._tracker._eco, "total_carbon", 0.0)
+            current_g = self._tracker.current_emissions_g()
             logs["carbon_gco2"] = round(current_g, 6)
             logs["emissions_kg"] = round(current_g / 1000.0, 8)
 

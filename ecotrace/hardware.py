@@ -1,7 +1,11 @@
 import os
 import platform
 import subprocess
+import threading
 from .logger import logger
+
+RAPL_PACKAGE_DIR = "/sys/class/powercap/intel-rapl/intel-rapl:0"
+
 
 class HardwareMonitor:
     """Hardware-level energy monitoring using exact RAPL sensors or advanced estimation.
@@ -15,6 +19,10 @@ class HardwareMonitor:
     def __init__(self):
         self.system = platform.system()
         self.rapl_permission_denied = False
+        self._rapl_lock = threading.Lock()
+        self._rapl_last_uj = None
+        self._rapl_offset_uj = 0
+        self._rapl_max_range_uj = None
         self.rapl_available = self._check_rapl()
         self.apple_silicon_available = self._check_apple_silicon()
 
@@ -23,11 +31,12 @@ class HardwareMonitor:
         if self.system != "Linux":
             return False
         
-        rapl_path = "/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj"
+        rapl_path = f"{RAPL_PACKAGE_DIR}/energy_uj"
         if os.path.exists(rapl_path):
             try:
                 with open(rapl_path, "r") as f:
                     f.read()
+                self._rapl_max_range_uj = self._read_rapl_max_range()
                 return True
             except (PermissionError, IOError):
                 # Fail silently to preserve the zero-config experience.
@@ -35,6 +44,27 @@ class HardwareMonitor:
                 self.rapl_permission_denied = True
                 return False
         return False
+
+    def _read_rapl_max_range(self):
+        """Returns the value at which the RAPL counter restarts from zero, or None."""
+        try:
+            with open(f"{RAPL_PACKAGE_DIR}/max_energy_range_uj", "r") as f:
+                return int(f.read().strip())
+        except (OSError, ValueError) as e:
+            logger.debug(f"RAPL counter range unavailable: {e}")
+            return None
+
+    def _unwrap_rapl(self, raw_uj):
+        """Turns the wrapping hardware counter into one that only increases.
+
+        Every reading passes through here, so a wraparound is seen as long as
+        the counter is read at least once per lap. The caller must hold
+        ``_rapl_lock`` from before the read, so that readings arrive in order.
+        """
+        if self._rapl_last_uj is not None and raw_uj < self._rapl_last_uj:
+            self._rapl_offset_uj += self._rapl_max_range_uj or self._rapl_last_uj
+        self._rapl_last_uj = raw_uj
+        return self._rapl_offset_uj + raw_uj
 
     def _check_apple_silicon(self):
         """Detects Apple Silicon (M-series) with accessible powermetrics.
@@ -101,10 +131,11 @@ class HardwareMonitor:
         # RAPL path (Linux)
         if self.rapl_available:
             try:
-                rapl_path = "/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj"
-                with open(rapl_path, "r") as f:
-                    uj = int(f.read().strip())
-                    return uj / 1_000_000.0
+                rapl_path = f"{RAPL_PACKAGE_DIR}/energy_uj"
+                with self._rapl_lock:
+                    with open(rapl_path, "r") as f:
+                        uj = int(f.read().strip())
+                    return self._unwrap_rapl(uj) / 1_000_000.0
             except Exception as e:
                 logger.debug(f"RAPL read failed: {e}")
                 return None

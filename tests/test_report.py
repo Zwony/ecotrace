@@ -53,17 +53,13 @@ def test_get_gemini_insights_no_key():
 def test_get_gemini_insights_mocked():
     import types
     mock_google = types.ModuleType("google")
-    mock_genai = types.ModuleType("google.generativeai")
-    mock_model = MagicMock()
-    mock_response = MagicMock()
-    mock_response.text = "Optimize loops to reduce carbon."
-    mock_model.generate_content.return_value = mock_response
+    mock_genai = types.ModuleType("google.genai")
+    mock_genai.Client = MagicMock()
+    generate = mock_genai.Client.return_value.models.generate_content
+    generate.return_value.text = "Optimize loops to reduce carbon."
+    mock_google.genai = mock_genai
 
-    mock_genai.GenerativeModel = MagicMock(return_value=mock_model)
-    mock_genai.configure = MagicMock()
-    mock_google.generativeai = mock_genai
-
-    with patch.dict("sys.modules", {"google": mock_google, "google.generativeai": mock_genai}):
+    with patch.dict("sys.modules", {"google": mock_google, "google.genai": mock_genai}):
         insights = report.get_gemini_insights(
             api_key="fake-key",
             cpu_info={"brand": "Test CPU", "cores": 4, "tdp": 65.0},
@@ -72,10 +68,12 @@ def test_get_gemini_insights_mocked():
             region_code="DE",
         )
         assert insights == "Optimize loops to reduce carbon."
+    mock_genai.Client.assert_called_once_with(api_key="fake-key")
+    assert "Test GPU" in generate.call_args.kwargs["contents"]
 
 
 def test_get_gemini_insights_exception_handled():
-    with patch.dict("sys.modules", {"google.generativeai": None}):
+    with patch.dict("sys.modules", {"google.genai": None}):
         res = report.get_gemini_insights("fake-key", {}, {}, [], "US")
         assert res is not None
         assert "Gemini Insights unavailable" in res or res is None

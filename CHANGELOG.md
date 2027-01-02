@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.2] - 2027-01-02
+
+### Added
+
+- `EmissionsTracker.current_emissions_g()` returns the emissions so far without stopping the tracker.
+- `run` and `func` filters for `export_json()`, and `offline` for `track_emissions()`.
+
+### Changed
+
+- A GPU without readings (AMD, Intel, or NVIDIA without NVML) is no longer counted at 100% of its TDP by `track_block`, `EmissionsTracker` and `track_emissions`.
+- Region detection uses `api.country.is` and works again, so instances without a region use the local grid intensity instead of `GLOBAL`.
+- The `ai` extra installs `google-genai` instead of the unmaintained `google-generativeai`.
+- `EcoTraceML` reports no longer claim ISO 14064 compliance, and say when GPU power is assumed instead of measured.
+- PyPI is queried once per process, and not at all with `quiet=True`.
+
+### Fixed
+
+- Show the notice about a new release with the default log level.
+- Handle RAPL counter wraparounds in long measurements.
+- Fix a deadlock when `on_budget_exceeded` calls `pause()` or a tracked function.
+- Wait between cloud retries instead of sending requests continuously, and drop payloads the server rejects.
+- Record tracked functions that raise.
+- Fix `EcoTraceKerasCallback` in `model.fit()` and the `0` emissions logged by the Hugging Face callback.
+- Count a training once in totals instead of adding its epochs to it.
+- Accept three-letter country codes, and write no file with `save_to_file=False`.
+- Return the script's exit code from `ecotrace run`.
+- Apply `--run` and `--func` in `ecotrace export --json`.
+- Keep all rows when `ecotrace clean` reads a log started by an old release.
+- Fix PDF reports for function names with non-Latin-1 characters and model names with slashes.
+- Keep other measurements running when Flask rejects a request early or Celery revokes a queued task.
+- Detect memory hardware once per process, which saves about one second per instance on Windows.
+
 ## [1.9.1] - 2026-12-11
 
 ### Added

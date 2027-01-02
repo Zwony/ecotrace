@@ -6,7 +6,7 @@
 
 ### High-Precision Energy and Emissions Instrumentation
 ---
-**v1.9.1 - Stability & Correctness Release.** Removes the one-second delay on every tracked call, restores NVIDIA GPU detection, makes offline mode network-free, and registers the pytest plugin automatically. Requires Python 3.11 or later.
+**v1.9.2 - Correctness Release.** Stops counting idle GPUs that cannot be read, handles RAPL counter wraparounds, and repairs region detection, the Keras callback and Gemini insights. Requires Python 3.11 or later.
 ---
 
 **EcoTrace is a lightweight, zero-configuration hardware profiler for Python applications, AI training pipelines, and LLM workloads. Measure exact process-scoped energy consumption (Joules/kWh), runtime latency, and operational carbon footprint ($gCO_2$) without background daemons.**
@@ -48,10 +48,12 @@ Hardware-Level Telemetry (RAPL / NVML / Apple Silicon) • Process-Scoped Isolat
 
 ---
 
-## Core Features in v1.9.1
+## Core Features in v1.9.2
 
-- **Faster tracked calls**: `@eco.track`, `track_block`, the middleware and the pytest plugin no longer wait about one second per call.
-- **NVIDIA GPU detection restored** through the `pynvml` module installed by `nvidia-ml-py`.
+- **More accurate totals**: idle GPUs without readings are not counted, RAPL wraparounds are handled, and a training is counted once.
+- **Automatic region detection works again**, and CodeCarbon's three-letter country codes are accepted.
+- **Keras and Hugging Face callbacks** work with `model.fit()` and report emissions during training.
+- **No more deadlock** when a budget callback uses the tracker, and cloud retries wait between attempts.
 - **Offline means offline**: `EcoTrace(offline=True)` and `OfflineEmissionsTracker` make no network requests; the update check never prompts or self-upgrades.
 - **`pytest --ecotrace` works out of the box** through a registered `pytest11` entry point.
 - **Reports and `ecotrace gate` use the latest run** by default; pass `--all` to include every recorded run.
@@ -278,7 +280,7 @@ Enforce carbon emission budgets directly in your GitHub pull requests. Add this 
   run: pytest --ecotrace
 
 - name: EcoTrace Carbon Gate
-  uses: Zwony/ecotrace@v1.9.1
+  uses: Zwony/ecotrace@v1.9.2
   with:
     budget: '5.0'    # Fails pipeline if the latest run's emissions exceed 5.0 gCO2
 ```
@@ -365,7 +367,7 @@ If you use EcoTrace in academic research or sustainability audits, please cite:
   title = {EcoTrace: High-Precision Energy and Emissions Instrumentation for Python},
   year = {2026},
   publisher = {Zenodo},
-  version = {v1.9.1},
+  version = {v1.9.2},
   doi = {10.5281/zenodo.22834060},
   url = {https://doi.org/10.5281/zenodo.22834060}
 }

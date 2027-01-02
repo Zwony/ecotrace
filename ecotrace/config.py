@@ -33,7 +33,7 @@ def validate_region_code(region_code, constants_data):
     """Validates the provided region code against known carbon mappings.
 
     Args:
-        region_code (str): The ISO 3166-1 alpha-2 country code.
+        region_code (str): The ISO 3166-1 alpha-2 or alpha-3 country code.
         constants_data (dict): Data dictionary containing 'CARBON_INTENSITY_MAP'.
 
     Returns:
@@ -45,6 +45,8 @@ def validate_region_code(region_code, constants_data):
         return DEFAULT_REGION
 
     code = region_code.strip().upper()
+    # CodeCarbon uses ISO 3166-1 alpha-3 codes such as "USA".
+    code = constants_data.get("ISO3_TO_ISO2", {}).get(code, code)
     intensity_map = constants_data.get("CARBON_INTENSITY_MAP", {})
 
     if code not in intensity_map:
@@ -172,11 +174,11 @@ def identify_user_region():
     """Attempts to auto-detect the user's current region via IP address."""
     try:
         import requests  # type: ignore
-        api_url = "https://ip-api.com/json/?fields=countryCode"
+        api_url = "https://api.country.is/"
         response = requests.get(api_url, headers={"User-Agent": USER_AGENT}, timeout=2)
         response.raise_for_status()
         data = response.json()
-        return data.get("countryCode")
+        return data.get("country")
     except Exception:
         return None
 

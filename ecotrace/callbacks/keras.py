@@ -100,6 +100,31 @@ class EcoTraceKerasCallback:
         """Called by Keras before training. Receives the model being trained."""
         self.model = model
 
+    # Keras calls every hook on every callback without checking that it exists.
+    # Only training and epoch hooks are measured, so the rest do nothing.
+
+    async_safe = True
+
+    def _ignore_batch(self, batch, logs=None):
+        """Batch hook that EcoTrace does not use."""
+
+    def _ignore_phase(self, logs=None):
+        """Evaluation or prediction hook that EcoTrace does not use."""
+
+    def _no_batch_hooks(self):
+        """Tells Keras 2 that no batch-level work is needed."""
+        return False
+
+    on_batch_begin = on_batch_end = _ignore_batch
+    on_train_batch_begin = on_train_batch_end = _ignore_batch
+    on_test_batch_begin = on_test_batch_end = _ignore_batch
+    on_predict_batch_begin = on_predict_batch_end = _ignore_batch
+    on_test_begin = on_test_end = _ignore_phase
+    on_predict_begin = on_predict_end = _ignore_phase
+    _implements_train_batch_hooks = _no_batch_hooks
+    _implements_test_batch_hooks = _no_batch_hooks
+    _implements_predict_batch_hooks = _no_batch_hooks
+
     def on_train_begin(self, logs=None):
         """Initialises the EcoTraceML tracker and starts GPU monitoring."""
         self._tracker = EcoTraceML(

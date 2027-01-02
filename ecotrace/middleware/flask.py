@@ -48,6 +48,7 @@ class EcoTraceFlask:
 
         app.before_request(self._before_request)
         app.after_request(self._after_request)
+        app.teardown_request(self._teardown_request)
 
     def _before_request(self):
         """Pre-request instrumentation hook to initialize monitoring state."""
@@ -55,17 +56,28 @@ class EcoTraceFlask:
             request.environ['ecotrace_start_time'] = time.perf_counter()
         self.ecotrace._start_cpu_monitor()
 
+    def _stop_request_monitor(self):
+        """Stops this request's monitor and returns its start time.
+
+        Returns None if this request did not start one, which happens when an
+        earlier before_request hook answered it. The monitor is shared, so
+        stopping it then would end the measurement of another request.
+        """
+        start_time = request.environ.pop('ecotrace_start_time', None) if request is not None else None
+        if start_time is not None:
+            self.ecotrace._stop_cpu_monitor()
+        return start_time
+
+    def _teardown_request(self, exc=None):
+        """Stops the monitor when an exception kept after_request from running."""
+        self._stop_request_monitor()
+
     def _after_request(self, response: Response) -> Response:
         """Post-request teardown hook to snapshot and resolve carbon metrics."""
-        self.ecotrace._stop_cpu_monitor()
-        
-        if request is None:
+        start_time = self._stop_request_monitor()
+        if start_time is None:
             return response
 
-        start_time = request.environ.get('ecotrace_start_time')
-        if not start_time:
-            return response
-            
         end_time = time.perf_counter()
         duration = end_time - start_time
         

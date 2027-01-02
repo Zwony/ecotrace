@@ -79,9 +79,9 @@ ecotrace reset --yes
 
 ---
 
-## Filtered CSV Export
+## Filtered Export
 
-Export a filtered subset of your audit log as CSV.
+Export a filtered subset of your audit log as CSV, or as JSON with `--json`.
 
 ```bash
 # Export a single run
@@ -114,7 +114,7 @@ print(f"Total carbon: {eco.total_carbon:.6f} gCO2")
 
 ### `@eco.track_gpu` — GPU Monitoring
 
-Supports NVIDIA, AMD, and Intel GPUs with real-time utilization sampling.
+Samples power and utilization of NVIDIA GPUs through NVML. The load of AMD and Intel GPUs cannot be read, so they are estimated from their TDP at full load.
 
 ```python
 eco = EcoTrace(gpu_index=0)
@@ -135,14 +135,14 @@ with eco.track_block("data_pipeline"):
 
 ### Async Support
 
-EcoTrace natively supports `async` functions via `track_async`:
+`@eco.track` also supports `async` functions:
 
 ```python
 import asyncio
 
 eco = EcoTrace(region_code="SE")
 
-@eco.track_async
+@eco.track
 async def fetch_data():
     await asyncio.sleep(1)
 

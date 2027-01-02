@@ -13,6 +13,15 @@ def _no_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_process_state(monkeypatch):
+    """Undo what EcoTrace remembers for the lifetime of a process."""
+    from ecotrace import core, updater
+    monkeypatch.setattr(updater, "_checked_this_process", False)
+    core._once.cache_clear()
+    core._shared_cloud_exporter.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolated_home(tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))

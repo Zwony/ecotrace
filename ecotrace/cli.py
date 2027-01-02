@@ -24,7 +24,7 @@ import runpy
 import shutil
 import traceback
 
-from ecotrace._logrows import latest_run_id, read_log_rows, run_totals, select_rows
+from ecotrace._logrows import latest_run_id, read_log, read_log_rows, run_totals, select_rows
 
 
 def _get_version():
@@ -110,7 +110,15 @@ def _cmd_run(args):
             else:
                 runpy.run_path(script_path, run_name="__main__")
     except SystemExit as e:
-        exit_code = e.code if isinstance(e.code, int) else 1
+        # Same rules as the interpreter: None is success, other objects are
+        # printed to stderr and mean failure.
+        if e.code is None:
+            exit_code = 0
+        elif isinstance(e.code, int):
+            exit_code = e.code
+        else:
+            print(e.code, file=sys.stderr)
+            exit_code = 1
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user (Ctrl+C).")
         exit_code = 130
@@ -470,7 +478,8 @@ def _cmd_export(args):
         eco = EcoTrace(check_updates=False, quiet=True)
         try:
             eco.export_json(output_path, csv_path=csv_path,
-                            all_runs=getattr(args, "all", False))
+                            all_runs=getattr(args, "all", False),
+                            run=getattr(args, "run", None), func=getattr(args, "func", None))
             print(f"[EXPORT] JSON report created successfully: {output_path}")
         except Exception as e:
             print(f"[ERROR] JSON export failed: {e}")
@@ -498,12 +507,12 @@ def _cmd_export(args):
                     for row in reader:
                         # Apply filters
                         if args.run:
-                            row_run_id = row[run_id_idx] if run_id_idx < len(row) else ""
-                            row_run_lbl = row[run_lbl_idx] if run_lbl_idx < len(row) else ""
+                            row_run_id = row[run_id_idx] if 0 <= run_id_idx < len(row) else ""
+                            row_run_lbl = row[run_lbl_idx] if 0 <= run_lbl_idx < len(row) else ""
                             if args.run != row_run_id and args.run != row_run_lbl:
                                 continue
                         if args.func:
-                            row_func = row[func_idx] if func_idx < len(row) else ""
+                            row_func = row[func_idx] if 0 <= func_idx < len(row) else ""
                             if args.func != row_func:
                                 continue
                         filtered_rows.append(row)
@@ -532,33 +541,31 @@ def _cmd_diff(args):
     # Aggregate data by RunID
     run_map = {}
     try:
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                try:
-                    float(row.get("Carbon(gCO2)", 0))
-                    float(row.get("Duration(s)", 0))
-                except (ValueError, TypeError):
-                    continue
+        for row in read_log_rows(csv_path):
+            try:
+                float(row.get("Carbon(gCO2)", 0))
+                float(row.get("Duration(s)", 0))
+            except (ValueError, TypeError):
+                continue
 
-                run_id = row.get("RunID", "").strip() or "legacy"
-                run_label = row.get("RunLabel", "").strip()
-                date = row.get("Date", "")
+            run_id = row.get("RunID", "").strip() or "legacy"
+            run_label = row.get("RunLabel", "").strip()
+            date = row.get("Date", "")
 
-                if run_id not in run_map:
-                    run_map[run_id] = {
-                        "run_id": run_id,
-                        "label": run_label,
-                        "date": date,
-                        "count": 0,
-                        "duration_s": 0.0,
-                        "carbon_gco2": 0.0,
-                    }
-                r = run_map[run_id]
-                r["count"] += 1
-                r.setdefault("rows", []).append(row)
-                if date > r["date"]:
-                    r["date"] = date
+            if run_id not in run_map:
+                run_map[run_id] = {
+                    "run_id": run_id,
+                    "label": run_label,
+                    "date": date,
+                    "count": 0,
+                    "duration_s": 0.0,
+                    "carbon_gco2": 0.0,
+                }
+            r = run_map[run_id]
+            r["count"] += 1
+            r.setdefault("rows", []).append(row)
+            if date > r["date"]:
+                r["date"] = date
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
@@ -648,13 +655,7 @@ def _cmd_clean(args):
         sys.exit(1)
 
     try:
-        rows = []
-        headers = []
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            headers = reader.fieldnames
-            for row in reader:
-                rows.append(row)
+        headers, rows = read_log(csv_path)
     except Exception as e:
         print(f"[ERROR] CSV read failed: {e}")
         sys.exit(1)
@@ -700,10 +701,13 @@ def _cmd_clean(args):
         rows = filtered_rows
 
     try:
-        with open(csv_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=headers or [])
+        # Replace the log only once the trimmed copy is complete.
+        temp_path = csv_path + ".tmp"
+        with open(temp_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=headers, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
+        os.replace(temp_path, csv_path)
         print(f"[CLEAN] Trimmed {original_count - len(rows)} entries. {len(rows)} remaining.")
     except Exception as e:
         print(f"[ERROR] Failed to write trimmed CSV: {e}")
@@ -895,32 +899,30 @@ def _cmd_history(args):
 
     run_map = {}
     try:
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                try:
-                    float(row.get("Carbon(gCO2)", 0))
-                    float(row.get("Duration(s)", 0))
-                except (ValueError, TypeError):
-                    continue
+        for row in read_log_rows(csv_path):
+            try:
+                float(row.get("Carbon(gCO2)", 0))
+                float(row.get("Duration(s)", 0))
+            except (ValueError, TypeError):
+                continue
 
-                run_id = row.get("RunID", "").strip() or "legacy"
-                run_label = row.get("RunLabel", "").strip()
-                date = row.get("Date", "")
+            run_id = row.get("RunID", "").strip() or "legacy"
+            run_label = row.get("RunLabel", "").strip()
+            date = row.get("Date", "")
 
-                if run_id not in run_map:
-                    run_map[run_id] = {
-                        "label": run_label,
-                        "date": date,
-                        "count": 0,
-                        "duration_s": 0.0,
-                        "carbon_gco2": 0.0,
-                    }
-                r = run_map[run_id]
-                r["count"] += 1
-                r.setdefault("rows", []).append(row)
-                if date > r["date"]:
-                    r["date"] = date
+            if run_id not in run_map:
+                run_map[run_id] = {
+                    "label": run_label,
+                    "date": date,
+                    "count": 0,
+                    "duration_s": 0.0,
+                    "carbon_gco2": 0.0,
+                }
+            r = run_map[run_id]
+            r["count"] += 1
+            r.setdefault("rows", []).append(row)
+            if date > r["date"]:
+                r["date"] = date
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
@@ -970,21 +972,19 @@ def _cmd_trends(args):
 
     run_map = {}
     try:
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                try:
-                    float(row.get("Carbon(gCO2)", 0))
-                except (ValueError, TypeError):
-                    continue
-                run_id = row.get("RunID", "").strip() or "legacy"
-                run_label = row.get("RunLabel", "").strip()
-                date = row.get("Date", "")
-                if run_id not in run_map:
-                    run_map[run_id] = {"label": run_label, "date": date, "carbon": 0.0, "rows": []}
-                run_map[run_id]["rows"].append(row)
-                if date > run_map[run_id]["date"]:
-                    run_map[run_id]["date"] = date
+        for row in read_log_rows(csv_path):
+            try:
+                float(row.get("Carbon(gCO2)", 0))
+            except (ValueError, TypeError):
+                continue
+            run_id = row.get("RunID", "").strip() or "legacy"
+            run_label = row.get("RunLabel", "").strip()
+            date = row.get("Date", "")
+            if run_id not in run_map:
+                run_map[run_id] = {"label": run_label, "date": date, "carbon": 0.0, "rows": []}
+            run_map[run_id]["rows"].append(row)
+            if date > run_map[run_id]["date"]:
+                run_map[run_id]["date"] = date
     except Exception as e:
         print(f"[ERROR] CSV read error: {e}")
         sys.exit(1)
@@ -1043,19 +1043,8 @@ def _cmd_optimize(args):
         sys.exit(1)
 
     try:
-        import warnings
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=FutureWarning, module="google.generativeai")
-            import google.generativeai as genai
+        from ecotrace._gemini import generate_text
 
-        configure_fn = getattr(genai, "configure", None)
-        model_cls = getattr(genai, "GenerativeModel", None)
-        if not configure_fn or not model_cls:
-            print("[ERROR] google-generativeai module is missing required components.")
-            return
-        configure_fn(api_key=api_key)
-        model = model_cls('gemini-1.5-flash')
-        
         prompt = (
             f"You are an expert Python performance and sustainability engineer. "
             f"Analyze the function '{func_name}' in the following Python code for energy efficiency and carbon emissions. "
@@ -1064,8 +1053,7 @@ def _cmd_optimize(args):
             f"```python\n{source_code}\n```"
         )
         
-        response = model.generate_content(prompt)
-        print(response.text)
+        print(generate_text(api_key, prompt))
         sys.exit(0)
     except Exception as e:
         print(f"AI Analysis failed: {e}")
