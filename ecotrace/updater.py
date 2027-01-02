@@ -24,6 +24,8 @@ PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_PACKAGE_NAME}/json"
 PYPI_REQUEST_TIMEOUT_S = 3  # Maximum wait time for PyPI response
 NO_UPDATE_CHECK_ENV = "ECOTRACE_NO_UPDATE_CHECK"
 
+_checked_this_process = False
+
 
 def _fetch_latest_version():
     """Queries the PyPI JSON API for the latest published version of EcoTrace.
@@ -88,9 +90,9 @@ def _update_check_disabled():
 def check_for_updates(current_version):
     """Checks PyPI for a newer EcoTrace release and logs a notice if one exists.
 
-    This function is called once during ``EcoTrace.__init__``. It never asks
-    for input and never installs anything: a library must not block on stdin
-    (CI, cron, services) or change the user's environment on its own.
+    This function is called from ``EcoTrace.__init__`` and queries PyPI at most
+    once per process. It never asks for input and never installs anything: a library must
+    not block on stdin (CI, cron, services) or change the user's environment on its own.
 
     1. Skips the check if ``ECOTRACE_NO_UPDATE_CHECK`` is set.
     2. Queries PyPI for the latest version (with a 3-second timeout).
@@ -104,9 +106,11 @@ def check_for_updates(current_version):
     Returns:
         None: This function operates via side effects (logging).
     """
+    global _checked_this_process
     try:
-        if _update_check_disabled():
+        if _checked_this_process or _update_check_disabled():
             return
+        _checked_this_process = True
 
         latest_version = _fetch_latest_version()
 
@@ -119,7 +123,8 @@ def check_for_updates(current_version):
             return
 
         from .logger import logger
-        logger.info(
+        # WARNING, because the default log level hides INFO messages.
+        logger.warning(
             f"EcoTrace v{latest_version} is available (installed: v{current_version}). "
             f"Upgrade with: pip install --upgrade {PYPI_PACKAGE_NAME}"
         )

@@ -108,9 +108,9 @@ def test_updater_check_for_updates_never_prompts_or_installs():
     with patch("ecotrace.updater._fetch_latest_version", return_value="2.0.0"), \
          patch("builtins.input", side_effect=AssertionError("input() called")), \
          patch("subprocess.run", side_effect=AssertionError("subprocess called")), \
-         patch("ecotrace.logger.logger.info") as mock_info:
+         patch("ecotrace.logger.logger.warning") as mock_warning:
         updater.check_for_updates("1.0.0")
-    assert any("pip install --upgrade ecotrace" in str(c) for c in mock_info.call_args_list)
+    assert any("pip install --upgrade ecotrace" in str(c) for c in mock_warning.call_args_list)
 
 
 def test_updater_check_for_updates_env_opt_out(monkeypatch):

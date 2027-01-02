@@ -6,6 +6,9 @@ import requests
 from ..logger import logger
 from ._retry_queue import RetryQueue
 
+# Responses meaning the payload itself is invalid: sending it again cannot succeed.
+REJECTED_STATUS_CODES = (400, 413, 422)
+
 
 class CloudExporter:
     """Telemetry exporter for streaming carbon metrics directly to the EcoTrace Hosted Dashboard.
@@ -72,32 +75,39 @@ class CloudExporter:
                 )
                 self._worker_thread.start()
 
+    def _send(self, payload) -> bool:
+        """Posts one payload. Returns True if it is done with, False to retry later."""
+        try:
+            resp = self.session.post(self.endpoint, json=payload, timeout=self.timeout)
+        except Exception as e:
+            logger.debug(f"CloudExporter connection error: {e}")
+            return False
+        if resp.status_code in (200, 202):
+            return True
+        logger.debug(f"CloudExporter ingestion status: {resp.status_code} {resp.text}")
+        if resp.status_code in REJECTED_STATUS_CODES:
+            logger.warning(f"EcoTrace Cloud rejected a measurement (HTTP {resp.status_code}); it was dropped.")
+            return True
+        return False
+
     def _worker_loop(self) -> None:
         """Background loop draining pending disk payloads with exponential backoff."""
         backoff = 5.0
         while not self._stop_event.is_set():
+            self._wake_event.clear()
             item = self.queue.peek_oldest()
             if item is None:
                 backoff = 5.0
-                self._wake_event.clear()
                 self._wake_event.wait(timeout=30.0)
                 continue
 
             file_path, payload = item
-            success = False
-            try:
-                resp = self.session.post(self.endpoint, json=payload, timeout=self.timeout)
-                if resp.status_code in (200, 202):
-                    self.queue.delete(file_path)
-                    success = True
-                    backoff = 5.0
-                else:
-                    logger.debug(f"CloudExporter retry status: {resp.status_code}")
-            except Exception as e:
-                logger.debug(f"CloudExporter retry failed: {e}")
-
-            if not success:
-                self._wake_event.wait(timeout=backoff)
+            if self._send(payload):
+                self.queue.delete(file_path)
+                backoff = 5.0
+            else:
+                # Not _wake_event: new exports must not cut the backoff short.
+                self._stop_event.wait(timeout=backoff)
                 backoff = min(60.0, backoff * 2.0)
 
     def export(
@@ -140,13 +150,8 @@ class CloudExporter:
             self._wake_event.set()
             return
 
-        try:
-            resp = self.session.post(self.endpoint, json=payload, timeout=self.timeout)
-            if resp.status_code in (200, 202):
-                return
-            logger.debug(f"CloudExporter ingestion status: {resp.status_code} {resp.text}")
-        except Exception as e:
-            logger.debug(f"CloudExporter connection error: {e}")
+        if self._send(payload):
+            return
 
         # Buffer to disk upon initial failure
         self.queue.push(payload)
@@ -168,14 +173,9 @@ class CloudExporter:
             if not item:
                 break
             file_path, payload = item
-            try:
-                resp = self.session.post(self.endpoint, json=payload, timeout=self.timeout)
-                if resp.status_code in (200, 202):
-                    self.queue.delete(file_path)
-                else:
-                    break
-            except Exception:
+            if not self._send(payload):
                 break
+            self.queue.delete(file_path)
         return len(self.queue) == 0
 
     def close(self) -> None:

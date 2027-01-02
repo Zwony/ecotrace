@@ -5,6 +5,7 @@ from fpdf.fpdf import FPDF
 import matplotlib.pyplot as plt
 
 from ._logrows import run_totals
+from ._gemini import generate_text
 from .logger import logger
 from .exceptions import ReportGenerationError
 
@@ -115,17 +116,6 @@ def get_gemini_insights(api_key, cpu_info, gpu_info, history, region_code):
         return None
 
     try:
-        import warnings
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=FutureWarning, module="google.generativeai")
-            import google.generativeai as genai
-        configure_fn = getattr(genai, "configure", None)
-        model_cls = getattr(genai, "GenerativeModel", None)
-        if not configure_fn or not model_cls:
-            return None
-        configure_fn(api_key=api_key)
-        model = model_cls('gemini-1.5-flash')
-
         # Limit history to last 5 entries for prompt efficiency
         recent_history = history[-5:]
         history_summary = ""
@@ -154,8 +144,7 @@ def get_gemini_insights(api_key, cpu_info, gpu_info, history, region_code):
         - Response should be in the same language as the function names if possible, but default to English if unsure.
         """
 
-        response = model.generate_content(prompt)
-        return response.text.strip()
+        return generate_text(api_key, prompt).strip()
 
     except Exception as e:
         return f"Gemini Insights unavailable: {str(e)}"
@@ -329,11 +318,11 @@ def generate_pdf_report(
             pdf.cell(35, 10, "Avg CPU(%)",   border=1, fill=True)
             pdf.cell(50, 10, "Carbon(gCO2)", border=1, fill=True, ln=True)
             pdf.set_font("helvetica", size=9)
-            pdf.cell(50, 8, r1.get("func_name", ""), border=1)
+            pdf.cell(50, 8, sanitize_for_pdf(r1.get("func_name", "")), border=1)
             pdf.cell(35, 8, f"{r1.get('duration', 0):.4f}", border=1)
             pdf.cell(35, 8, f"{r1.get('avg_cpu', 0):.1f}", border=1)
             pdf.cell(50, 8, f"{r1.get('carbon', 0):.8f}", border=1, ln=True)
-            pdf.cell(50, 8, r2.get("func_name", ""), border=1)
+            pdf.cell(50, 8, sanitize_for_pdf(r2.get("func_name", "")), border=1)
             pdf.cell(35, 8, f"{r2.get('duration', 0):.4f}", border=1)
             pdf.cell(35, 8, f"{r2.get('avg_cpu', 0):.1f}", border=1)
             pdf.cell(50, 8, f"{r2.get('carbon', 0):.8f}", border=1, ln=True)
@@ -361,7 +350,8 @@ def generate_pdf_report(
             
             for row in history[-5:]:
                 try:
-                    func_name = row[1][:15] + "..." if len(row[1]) > 15 else row[1]
+                    func_name = sanitize_for_pdf(row[1])
+                    func_name = func_name[:15] + "..." if len(func_name) > 15 else func_name
                     duration = float(row[2])
                     avg_cpu = float(row[5])
                     

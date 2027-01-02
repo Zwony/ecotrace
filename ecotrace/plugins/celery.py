@@ -71,8 +71,9 @@ class EcoTraceCelery:
 
     def _on_task_revoked(self, request, terminated, signum, expired, **kwargs):
         """Triggered when a task is revoked or killed to prevent memory leaks."""
-        self._task_state.pop(request.id, None)
-        self.ecotrace._stop_cpu_monitor()
+        # A task revoked while still queued never started the shared monitor.
+        if self._task_state.pop(request.id, None) is not None:
+            self.ecotrace._stop_cpu_monitor()
 
     def _finalize_task(self, task_id, task_name):
         """Resolves carbon metrics for a specific task attempt."""

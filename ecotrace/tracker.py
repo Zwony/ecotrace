@@ -6,7 +6,7 @@ import functools
 import inspect
 import os
 import time
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 from .core import EcoTrace
 
@@ -44,6 +44,7 @@ class EmissionsTracker:
             run_label=self.project_name,
             offline=self._offline,
         )
+        self._eco._csv_enabled = bool(save_to_file)
 
         self._is_active = False
         self._start_time: Optional[float] = None
@@ -68,8 +69,6 @@ class EmissionsTracker:
 
         end_time = time.perf_counter()
         energy_end = self._eco.hardware.get_cpu_energy_j()
-        duration = max(0.0001, end_time - self._start_time)
-        self.duration_seconds = duration
 
         self._eco._stop_cpu_monitor()
         if (hasattr(self._eco, "gpu_infos") and self._eco.gpu_infos) or self._eco.gpu_info:
@@ -77,27 +76,8 @@ class EmissionsTracker:
 
         self._is_active = False
 
-        avg_cpu = self._eco._get_avg_cpu_in_range(self._start_time, end_time)
-        energy_delta_j = None
-        if self._energy_start is not None and energy_end is not None:
-            energy_delta_j = max(0.0, energy_end - self._energy_start)
-
-        cpu_carbon = self._eco._compute_carbon(
-            self._eco.cpu_info["tdp"], avg_cpu, duration, energy_delta_j=energy_delta_j
-        )
-
-        gpu_carbon = 0.0
-        if (hasattr(self._eco, "gpu_infos") and self._eco.gpu_infos) or self._eco.gpu_info:
-            avg_gpu, avg_gpu_pwr = self._eco._get_avg_gpu_in_range(self._start_time, end_time)
-            if avg_gpu_pwr is not None:
-                gpu_energy_wh = (avg_gpu_pwr * duration) / self._eco.SECONDS_PER_HOUR
-                gpu_carbon = (gpu_energy_wh / self._eco.WATTS_PER_KILOWATT) * self._eco.carbon_intensity
-            else:
-                valid_gpus = [g for g in self._eco.gpu_infos if isinstance(g, dict)] if hasattr(self._eco, "gpu_infos") and self._eco.gpu_infos else []
-                total_tdp = sum(float(g.get("tdp", 0.0)) for g in valid_gpus) if valid_gpus else float((self._eco.gpu_info or {}).get("tdp", 100.0))
-                gpu_carbon = self._eco._compute_carbon(total_tdp, avg_gpu, duration, is_gpu=True)
-
-        total_carbon_g = cpu_carbon + gpu_carbon
+        total_carbon_g, avg_cpu, duration = self._measure(end_time, energy_end)
+        self.duration_seconds = duration
         self._eco._accumulate_carbon(total_carbon_g, self.project_name, duration, avg_cpu)
 
         if self.save_to_file and self.output_file:
@@ -123,6 +103,31 @@ class EmissionsTracker:
         self.final_emissions = total_carbon_g / 1000.0
         return self.final_emissions
 
+    def _measure(self, end_time: float, energy_end: Optional[float]) -> Tuple[float, float, float]:
+        """Returns ``(carbon_g, avg_cpu_pct, duration_s)`` since ``start()``."""
+        assert self._start_time is not None
+        duration = max(0.0001, end_time - self._start_time)
+        avg_cpu = self._eco._get_avg_cpu_in_range(self._start_time, end_time)
+        energy_delta_j = None
+        if self._energy_start is not None and energy_end is not None:
+            energy_delta_j = max(0.0, energy_end - self._energy_start)
+
+        cpu_carbon = self._eco._compute_carbon(
+            self._eco.cpu_info["tdp"], avg_cpu, duration, energy_delta_j=energy_delta_j
+        )
+
+        gpu_carbon = 0.0
+        if (hasattr(self._eco, "gpu_infos") and self._eco.gpu_infos) or self._eco.gpu_info:
+            gpu_carbon, _ = self._eco._gpu_carbon_in_range(self._start_time, end_time)
+
+        return cpu_carbon + gpu_carbon, avg_cpu, duration
+
+    def current_emissions_g(self) -> float:
+        """Returns the gCO2 emitted so far, without stopping the measurement."""
+        if not self._is_active:
+            return self.final_emissions_g
+        return self._measure(time.perf_counter(), self._eco.hardware.get_cpu_energy_j())[0]
+
     def flush(self) -> None:
         pass
 
@@ -139,7 +144,7 @@ class OfflineEmissionsTracker(EmissionsTracker):
 
     _offline = True
 
-    def __init__(self, country_iso_code: str = "GLOBAL", **kwargs: Any) -> None:
+    def __init__(self, country_iso_code: Optional[str] = "GLOBAL", **kwargs: Any) -> None:
         super().__init__(country_iso_code=country_iso_code, **kwargs)
 
 
@@ -153,15 +158,18 @@ def track_emissions(
     country_iso_code: Optional[str] = None,
     region: Optional[str] = None,
     save_to_file: bool = True,
+    offline: bool = False,
     **tracker_kwargs: Any,
 ) -> Callable:
+    tracker_class = OfflineEmissionsTracker if offline else EmissionsTracker
+
     def decorator(func: Callable) -> Callable:
         label = project_name or func.__name__
 
         if inspect.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                tracker = EmissionsTracker(
+                tracker = tracker_class(
                     project_name=label,
                     measure_power_secs=measure_power_secs,
                     output_dir=output_dir,
@@ -181,7 +189,7 @@ def track_emissions(
 
         @functools.wraps(func)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            tracker = EmissionsTracker(
+            tracker = tracker_class(
                 project_name=label,
                 measure_power_secs=measure_power_secs,
                 output_dir=output_dir,

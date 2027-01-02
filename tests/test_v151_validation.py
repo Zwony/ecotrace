@@ -17,8 +17,8 @@ from ecotrace.ml import EcoTraceML
 
 
 def test_package_version_is_1_8_0():
-    """Verify top-level package version is bumped to 1.9.1."""
-    assert __version__ == "1.9.1"
+    """Verify top-level package version is bumped to 1.9.2."""
+    assert __version__ == "1.9.2"
 
 
 def test_logger_default_level_is_warning():
@@ -206,7 +206,7 @@ def test_nested_track_block_execution():
     assert eco.total_carbon > 0.0
 
 
-def test_ecotrace_ml_snapshot_and_epoch_logging(tmp_path):
+def test_ecotrace_ml_snapshot_and_epoch_logging(tmp_path, monkeypatch):
     """Verify EcoTraceML energy snapshotting and epoch audit logging."""
     ml_tracker = EcoTraceML(model_name="TestClassifier")
     
@@ -218,11 +218,11 @@ def test_ecotrace_ml_snapshot_and_epoch_logging(tmp_path):
     assert joules == 7200.0
     assert len(history) == 2
     
-    with patch("ecotrace.ml.os.path.exists", return_value=False), \
-         patch("ecotrace.ml.open", create=True) as mock_open:
-        co2 = ml_tracker.log_epoch(epoch=1, energy_j=3600.0, duration_s=10.0, metrics={"loss": 0.25})
-        assert co2 > 0.0
-        mock_open.assert_called_once()
+    monkeypatch.chdir(tmp_path)
+    co2 = ml_tracker.log_epoch(epoch=1, energy_j=3600.0, duration_s=10.0, metrics={"loss": 0.25})
+    assert co2 > 0.0
+    log = (tmp_path / "ecotrace_log.csv").read_text(encoding="utf-8")
+    assert f'"ml::epoch_1::TestClassifier, loss=0.2500",10.0000,{co2:.8f}' in log
 
 
 def test_carbon_budget_jump_past_limit_logs_only_exceeded():

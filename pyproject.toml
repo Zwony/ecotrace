@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ecotrace"
-version = "1.9.1"
+version = "1.9.2"
 description = "EcoTrace: High-precision energy (Joules/kWh), latency, and carbon profiler for Python & LLMs. Process-scoped hardware telemetry with 50ms sampling, RAPL/NVML support, and zero configuration."
 keywords = ["profiler", "energy-efficiency", "finops", "latency", "llm-profiling", "langchain", "carbon-footprint", "green-computing", "cpu-monitoring", "gpu-monitoring"]
 classifiers = [
@@ -37,14 +37,14 @@ dependencies = [
 
 [project.optional-dependencies]
 gpu = ["nvidia-ml-py"]
-ai = ["google-generativeai"]
+ai = ["google-genai"]
 web = ["starlette", "flask", "django"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
 celery = ["celery"]
 # ML framework callbacks - intentionally lightweight; install only what you need
 ml = ["torch"]
 keras = ["tensorflow"]
-all = ["nvidia-ml-py", "google-generativeai", "starlette", "flask", "django", "celery", "opentelemetry-api", "opentelemetry-sdk", "wmi; sys_platform == 'win32'"]
+all = ["nvidia-ml-py", "google-genai", "starlette", "flask", "django", "celery", "opentelemetry-api", "opentelemetry-sdk", "wmi; sys_platform == 'win32'"]
 
 [project.scripts]
 ecotrace = "ecotrace.cli:main"

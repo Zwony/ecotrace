@@ -20,8 +20,8 @@ EcoTrace automatically selects the Boavizta advanced estimation model when RAPL 
 
 EcoTrace is local-first: measurements are computed and stored on your machine. These are all the network requests EcoTrace can make:
 
-- **Update Check** — on by default: one request to PyPI at startup. It only logs a notice and never prompts or installs anything. Disable with `check_updates=False` or `ECOTRACE_NO_UPDATE_CHECK=1`.
-- **Region Detection** — when no region is given (`region_code="GLOBAL"`), EcoTrace looks up your country from your IP address via ip-api.com. Pass a region code such as `region_code="DE"` to skip it.
+- **Update Check** — on by default: one request to PyPI per process. Skipped with `quiet=True`. It only logs a notice and never prompts or installs anything. Disable with `check_updates=False` or `ECOTRACE_NO_UPDATE_CHECK=1`.
+- **Region Detection** — when no region is given (`region_code="GLOBAL"`), EcoTrace looks up your country from your IP address via api.country.is, once per process. Pass a region code such as `region_code="DE"` to skip it.
 - **Live Grid API** — when `grid_api_key` or the `ECOTRACE_GRID_API_KEY` environment variable is set, requests go to Electricity Maps.
 - **Gemini AI Insights** — when `api_key` or the `GEMINI_API_KEY` environment variable is set, PDF report data is sent to Google Gemini.
 - **EcoTrace Cloud** — when you have run `ecotrace login` or set `ECOTRACE_CLOUD_KEY`, measurements are exported to EcoTrace Cloud.
@@ -76,8 +76,8 @@ EcoTrace ships static carbon intensity averages for 209 countries and territorie
 ### GPU
 
 - NVIDIA — via NVML (`pip install ecotrace[gpu]`)
-- AMD and Intel — via WMI on Windows
-- Fallback TDP estimation when drivers are unavailable
+- AMD and Intel — detected via WMI on Windows, but their load cannot be read
+- Without readings, only `@eco.track_gpu` includes the GPU, estimated from its TDP at full load
 
 ### RAM
 
@@ -92,15 +92,15 @@ EcoTrace ships static carbon intensity averages for 209 countries and territorie
 |---------|-------------|
 | `ecotrace run <script.py>` | Profile a script without modifying it |
 | `ecotrace gate --budget <gCO2>` | Exit code 1 if the latest run exceeds the budget (`--all` for every run) |
-| `ecotrace analyze <log.csv>` | Analyze a saved CSV emission log |
-| `ecotrace export <log.csv>` | Export log to JSON |
+| `ecotrace analyze -f <log.csv>` | Analyze a saved CSV emission log |
+| `ecotrace export -f <log.csv>` | Export log to JSON (`--csv` for CSV, `--run` and `--func` to filter) |
 | `ecotrace benchmark` | Run a standard CPU benchmark and report emissions |
 
 ---
 
 ## Region Code Reference
 
-Pass the ISO 3166-1 alpha-2 code as `region_code` when initializing EcoTrace:
+Pass the ISO 3166-1 alpha-2 code (`DE`) or alpha-3 code (`DEU`) as `region_code` when initializing EcoTrace:
 
 ```python
 eco = EcoTrace(region_code="DE")

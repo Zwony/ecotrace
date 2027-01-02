@@ -10,7 +10,7 @@ from typing import Any
 
 from ..logger import logger
 
-DEFAULT_RETRY_DIR = os.path.expanduser("~/.ecotrace/retry_queue")
+DEFAULT_RETRY_DIR = "~/.ecotrace/retry_queue"
 MAX_QUEUE_ENTRIES = 50
 
 
@@ -24,7 +24,7 @@ class RetryQueue:
 
     def __init__(self, retry_dir: str | None = None, max_size: int = MAX_QUEUE_ENTRIES):
         env_dir = os.environ.get("ECOTRACE_RETRY_DIR")
-        self.queue_dir = os.path.abspath(retry_dir or env_dir or DEFAULT_RETRY_DIR)
+        self.queue_dir = os.path.abspath(retry_dir or env_dir or os.path.expanduser(DEFAULT_RETRY_DIR))
         self.max_size = max(1, int(max_size))
         os.makedirs(self.queue_dir, exist_ok=True)
 
